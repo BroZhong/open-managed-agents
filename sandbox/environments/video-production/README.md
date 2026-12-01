@@ -32,12 +32,19 @@ recipe on the unmerged branch `codex/sandbox-runtime-0.3.1`; main's
 | Step | Pinned to | Source of the pin |
 | --- | --- | --- |
 | `libgl1` (OpenCV's `libGL.so.1`) | `1.6.0-1`; its 32 dependencies follow bookworm | 0.3.1 runtime overlay |
-| vfs-cli | v0.3.26, archive `89c0478c…`, binary `1736016d…` | [Official release](https://github.com/welltop-cn/vfs-cli-dist/releases/tag/v0.3.26); archive verified against the release checksum, binary hash computed from its Linux amd64 binary |
+| vfs-cli | v0.3.27, archive `e8bbbfd5…`, binary `02af9f42…` | [Candidate release](https://github.com/welltop-cn/vfs-cli-dist/releases/tag/v0.3.27); archive verified against the release checksum, binary hash computed from its Linux amd64 binary |
 | mediakit-cli | 0.2.1, archive `8c25ebd7…`, binary `2c962efe…` | `versions.json` |
 | ossutil | 2.2.0, archive `9e02837d…`, binary `de09edc5…` | `prepare-ossutil.py` |
 | Gemini venv `/opt/auto-story/venv` | `google-genai==2.22.0` with its live closure, then `scenedetect==0.7.1`, `Pillow>=10.4,<13`, `fonttools>=4.50,<5` | live venv `pip freeze` |
 | `/etc/pip.conf` | `https://mirrors.aliyun.com/pypi/simple/` | 0.3.1 runtime overlay |
 | `/etc/vfs-cli/policy.json` | `{"environment":"test"}`, root, 0644, directory 0755 | ConfigMap `vfs-cli-policy-test-v1` |
+
+The v0.3.27 pin prepares the paired Final Cut artifact contract for
+[AutoShort #79](https://github.com/welltop-cn/auto-short-backend/issues/79).
+It is tested first in a separate tenant Environment on OMA test. Publishing this
+recipe to the shared production Environment remains gated by
+[AutoShort #80](https://github.com/welltop-cn/auto-short-backend/issues/80);
+the existing VFS `test` policy stays unchanged.
 
 The Python layout is the live one. The Gemini SDK is resolved in a fresh venv
 first; `acs-base.pth` then exposes the ACS `/opt/venv` packages (NumPy 1.26.4,
