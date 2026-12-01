@@ -169,9 +169,9 @@ test("video-production replaces auto-story-v2 with the agreed variables", () => 
 test("video-production installs the pinned tools and policy", () => {
   const { initScript } = builtins.find((b) => b.dir === "video-production");
   const pins = {
-    VFS_CLI_URL: "https://github.com/welltop-cn/vfs-cli-dist/releases/download/v0.3.26/vfs-cli_v0.3.26_linux_amd64.tar.gz",
-    VFS_CLI_SHA256: "89c0478c9d65a6af1a3a473d7953471c0bd3e557c14b2cbdd6e80ce21c67670b",
-    VFS_CLI_BINARY_SHA256: "1736016ddbb451121fcd6a8b19d1f5bd2d2ca721695d7f52157f3a279ab0c8ed",
+    VFS_CLI_URL: "https://github.com/welltop-cn/vfs-cli-dist/releases/download/v0.3.27/vfs-cli_v0.3.27_linux_amd64.tar.gz",
+    VFS_CLI_SHA256: "e8bbbfd5417e9bbd8ae3e6374952441e9896e226ca2a349fb741b2ee33aef536",
+    VFS_CLI_BINARY_SHA256: "02af9f42600cefa1d77a299b9960ebd6df60c4222fca6c672b185c9900849d11",
     MEDIAKIT_CLI_URL: "https://github.com/volcengine/mediakit-cli/releases/download/v0.2.1/mediakit-cli_0.2.1_linux_amd64.tar.gz",
     MEDIAKIT_CLI_SHA256: "8c25ebd7c9446813dabb27700a9d4357c7d2325e528fe9caab31696aa1326987",
     OSSUTIL_URL: "https://gosspublic.alicdn.com/ossutil/v2/2.2.0/ossutil-2.2.0-linux-amd64.zip",
