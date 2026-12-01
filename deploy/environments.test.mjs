@@ -361,7 +361,7 @@ test("production mounts the versioned builtin definition without changing runner
   const docs = render("production");
   const cm = docs.find((doc) => /^kind: ConfigMap$/m.test(doc) && /^  name: oma-video-production-definition-[a-z0-9]+$/m.test(doc));
   assert.ok(cm);
-  assert.match(cm, /vfs-cli_v0\.3\.26_linux_amd64\.tar\.gz/);
+  assert.match(cm, /vfs-cli_v0\.3\.27_linux_amd64\.tar\.gz/);
   const name = cm.match(/^  name: (oma-video-production-definition-[a-z0-9]+)$/m)[1];
   const builder = deployment(docs, "oma-image-builder");
   assert.ok(builder.includes(`name: ${name}`));
