@@ -24,7 +24,7 @@ export type {
   Loop,
   LoopDispatch,
 } from "./types.js";
-export { RUNTIMES, THINKING_LEVELS, withoutSubagents } from "./types.js";
+export { RUNTIMES, THINKING_LEVELS, subagentSnapshot, withoutSubagents } from "./types.js";
 
 export {
   summarizeTokenUsage,

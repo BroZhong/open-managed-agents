@@ -1,7 +1,8 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it, vi, afterEach } from "vitest";
 import type { Api, Model } from "@earendil-works/pi-ai";
-import { thinkingOptions, customThinkingOptions, customModelThinkingOptions } from "../src/thinking-options.js";
+import { thinkingOptions, customThinkingOptions, customModelThinkingOptions, customThinkingLevels } from "../src/thinking-options.js";
+import type { CustomModelDefinition } from "../src/custom-provider.js";
 import { capabilityReferences } from "../src/custom-capabilities.js";
 const config = JSON.parse(readFileSync(new URL("../../../../deploy/pi-models.json", import.meta.url), "utf8"));
 function model(provider: string, id: string): Model<Api> {
@@ -100,5 +101,25 @@ describe("Pi thinking options for display", () => {
     expect(catalog.data.some(entry => entry.modelId === "gpt-5.6-sol")).toBe(false);
     for (const entry of catalog.data) expect(Object.keys(entry).sort()).toEqual(["modelId", "name", "provider", "reasoning"]);
     expect(catalog.recommendations).toContainEqual(expect.objectContaining({ provider: "anthropic", modelId: "claude-opus-4-7" }));
+  });
+});
+
+describe("raw supported thinking levels for Host capability checks", () => {
+  const definition = (model: CustomModelDefinition) => ({ id: "custom-test", name: "Private", api: "openai-completions" as const, baseUrl: "https://private.example.com/v1", models: [model] });
+  it("keeps the model's full level list where display choices collapse provider efforts", async () => {
+    // Display folds the provider's distinct efforts into one offered value; a
+    // role pinned to one of the folded levels must still pass a capability check.
+    const model = { id: "private-glm", name: "GLM", capabilityReference: { provider: "fireworks", modelId: "accounts/fireworks/models/glm-5p2" }, input: ["text"] as ("text" | "image")[], contextWindow: 32768, maxTokens: 4096 };
+    expect((await customThinkingOptions("custom-test/private-glm", definition(model))).choices.map(choice => choice.value)).toEqual(["off", "high", "max"]);
+    expect(customThinkingLevels("custom-test/private-glm", definition(model))).toEqual(["off", "low", "medium", "high", "max"]);
+  });
+  it("answers from the tenant's definition alone, without network or credentials", () => {
+    const request = vi.fn(() => { throw new Error("Unexpected network request"); });
+    vi.stubGlobal("fetch", request);
+    expect(customThinkingLevels("custom-test/acme/model", definition({ id: "acme/model", name: "Test", reasoning: false, reasoningSource: "upstream", capabilityVersion: 1, input: ["text"], contextWindow: 32768, maxTokens: 1024 }))).toEqual(["off"]);
+    expect(request).not.toHaveBeenCalled();
+  });
+  it("fails for a model the definition does not list", () => {
+    expect(() => customThinkingLevels("custom-test/missing", definition({ id: "acme/model", name: "Test", input: ["text"], contextWindow: 32768, maxTokens: 1024 }))).toThrow("Custom model custom-test/missing is unavailable");
   });
 });

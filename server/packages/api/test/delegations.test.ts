@@ -13,20 +13,33 @@ async function fixture() {
   const agent = await stores.agentStore.create({ tenantId: "dev", name: "Agent", model: "mock", system: "", runtime: "mock" });
   const parent = await stores.sessionStore.create({ tenantId: "dev", agentId: agent.id, agent, workspaceId: "workspace" });
   const unrelated = await stores.sessionStore.create({ tenantId: "dev", agentId: agent.id, agent, workspaceId: "workspace" });
-  const child = await stores.sessionStore.create({ tenantId: "dev", agentId: agent.id, agent, workspaceId: "workspace", delegation: { parentSessionId: parent.id, parentTurnId: "parent-turn", parentToolUseId: "call-1", sandboxSessionId: parent.id } });
+  const child = await stores.sessionStore.create({ tenantId: "dev", agentId: agent.id, agent, workspaceId: "workspace", delegation: { parentSessionId: parent.id, parentTurnId: "parent-turn", parentToolUseId: "call-1", sandboxSessionId: parent.id, subagent: { name: "reviewer", model: "bigmodel/glm-5.3", thinking: "high", system: "Review strictly." } } });
+  const legacyChild = await stores.sessionStore.create({ tenantId: "dev", agentId: agent.id, agent, workspaceId: "workspace", delegation: { parentSessionId: parent.id, parentTurnId: "parent-turn", parentToolUseId: "call-legacy", sandboxSessionId: parent.id } });
   const foreign = await stores.sessionStore.create({ tenantId: "other", agentId: agent.id, agent, workspaceId: "private" });
   const first: DelegationExecution = { id: "exec-1", childId: child.id, tenantId: "dev", callerSessionId: parent.id, callerTurnId: "parent-turn", callerToolUseId: "call-1", pendingEventId: "pending", prompt: "Initial task", mode: "async", status: "failed", turnId: "child-turn-1", maxSteps: 30, createdAt: "2026-09-16", updatedAt: "2026-09-16", ownerId: "host-private", apiKeyId: "billing-private", result: { status: "failed", reason: "Model error", output: "", trace: { sessionId: child.id, turnId: "child-turn-1" } } };
-  const second: DelegationExecution = { ...first, id: "exec-2", turnId: "child-turn-2", callerTurnId: "resume-turn", callerToolUseId: "call-2", prompt: "Resume task", status: "completed" };
-  const executions = [first, second];
+  const second: DelegationExecution = { ...first, id: "exec-2", turnId: "child-turn-2", callerTurnId: "resume-turn", callerToolUseId: "call-2", prompt: "Resume task", status: "completed",
+    subagentType: "reviewer", model: "bigmodel/glm-5.3", modelSource: "subagent", thinking: "high",
+    effectiveConfig: { model: "bigmodel/glm-5.3", modelSource: "subagent", thinking: "high", thinkingSource: "subagent", maxSteps: 30 } };
+  // A record accepted before named roles existed: no role, no sources.
+  const legacy: DelegationExecution = { ...first, id: "exec-legacy", childId: legacyChild.id, callerToolUseId: "call-legacy", turnId: "legacy-turn", status: "completed" };
+  const executions = [first, second, legacy];
   const delegationStore = {
     listCommands: async (executionId: string) => [{ id: "instruction-1", executionId, childId: child.id, kind: "steer" as const, message: "Also verify the report", status: "not_applied" as const, createdAt: "2026-09-16T00:00:00.000Z", tenantId: "dev", callerSessionId: parent.id, callerTurnId: "parent-turn", callerToolUseId: "steer-call", targetGeneration: 99 }],
     getChild: async (tenantId: string, id: string) => { const found = await stores.sessionStore.getById(id); return found?.tenantId === tenantId ? found : null; },
     getExecution: async (tenantId: string, id: string) => executions.find((execution) => execution.id === id && execution.tenantId === tenantId) || null,
     listExecutions: async (tenantId: string, opts: { callerSessionId?: string; callerTurnId?: string; callerToolUseId?: string; childId?: string; limit?: number; afterId?: string }) => executions.filter((e) => e.tenantId === tenantId && (!opts.callerSessionId || e.callerSessionId === opts.callerSessionId) && (!opts.callerTurnId || e.callerTurnId === opts.callerTurnId) && (!opts.callerToolUseId || e.callerToolUseId === opts.callerToolUseId) && (!opts.childId || e.childId === opts.childId) && (!opts.afterId || e.id > opts.afterId)).slice(0, opts.limit),
+    childSubagents: async (tenantId: string, childIds: readonly string[]) => {
+      const snapshots: Record<string, { name: string; model?: string; thinking?: string; system?: string }> = {};
+      for (const id of childIds) {
+        const session = await stores.sessionStore.getById(id);
+        if (session?.tenantId === tenantId && session.delegation?.subagent) snapshots[id] = session.delegation.subagent;
+      }
+      return snapshots;
+    },
   };
   const turnStreamStore = new InMemoryTurnStreamStore();
   const app = createApp({ ...stores, delegationStore, turnStreamStore });
-  return { ...stores, app, parent, child, unrelated, foreign, turnStreamStore };
+  return { ...stores, app, parent, child, legacyChild, unrelated, foreign, turnStreamStore };
 }
 
 describe("Delegation trace API", () => {
@@ -123,4 +136,39 @@ describe("Delegation trace API", () => {
     expect(result).toMatchObject({ self: { total_tokens: 15 }, delegated: { total_tokens: 28 }, total: { total_tokens: 43 } });
   });
 
+});
+
+describe("Delegation role fields (#362)", () => {
+  it("reports the role index and the Child Session's frozen snapshot, never the Agent's current roles", async () => {
+    const { app, parent, child } = await fixture();
+    const listed = await (await app.request(`/v1/sessions/${parent.id}/delegations?limit=100`)).json();
+    const reviewed = listed.data.find((execution: { id: string }) => execution.id === "exec-2");
+    expect(reviewed).toMatchObject({ subagentType: "reviewer", subagent: { name: "reviewer", model: "bigmodel/glm-5.3", thinking: "high", system: "Review strictly." } });
+    expect(reviewed.effectiveConfig).toEqual({ model: "bigmodel/glm-5.3", modelSource: "subagent", thinking: "high", thinkingSource: "subagent", maxSteps: 30 });
+    const legacy = listed.data.find((execution: { id: string }) => execution.id === "exec-legacy");
+    expect(legacy).not.toHaveProperty("subagentType");
+    expect(legacy).not.toHaveProperty("subagent");
+    expect(legacy).not.toHaveProperty("effectiveConfig");
+    const origin = await (await app.request(`/v1/sessions/${child.id}/delegation-origin`)).json();
+    expect(origin.origin).toMatchObject({ parentSessionId: parent.id, parentToolUseId: "call-1",
+      subagent: { name: "reviewer", model: "bigmodel/glm-5.3", thinking: "high", system: "Review strictly." } });
+    expect(origin.data[0].subagent).toEqual({ name: "reviewer", model: "bigmodel/glm-5.3", thinking: "high", system: "Review strictly." });
+  });
+  it("returns a legacy Child Session's origin without inventing a role", async () => {
+    const { app, legacyChild } = await fixture();
+    const origin = await (await app.request(`/v1/sessions/${legacyChild.id}/delegation-origin`)).json();
+    expect(origin.origin).toMatchObject({ parentSessionId: origin.origin.parentSessionId, parentToolUseId: "call-legacy" });
+    expect(origin.origin).not.toHaveProperty("subagent");
+    expect(origin.data[0]).not.toHaveProperty("subagentType");
+  });
+  it("carries the role on a trace execution", async () => {
+    const { app, parent } = await fixture();
+    const trace = await (await app.request(`/v1/sessions/${parent.id}/delegations/exec-2/events`)).json();
+    expect(trace.execution).toMatchObject({ subagentType: "reviewer", subagent: { name: "reviewer" }, effectiveConfig: { modelSource: "subagent", thinkingSource: "subagent" } });
+  });
+  it("keeps another Tenant and an unrelated Session out", async () => {
+    const { app, foreign, legacyChild } = await fixture();
+    expect((await app.request(`/v1/sessions/${foreign.id}/delegation-origin`)).status).toBe(404);
+    expect((await app.request(`/v1/sessions/${legacyChild.id}/delegations/exec-2/events`)).status).toBe(404);
+  });
 });

@@ -50,6 +50,25 @@ export async function customThinkingOptions(raw: string, definition: Omit<Custom
   return { ...thinkingOptions(resolved.model), control: "app", ...resolved.capabilities };
 }
 
+/**
+ * The levels a model natively supports, without collapsing equivalent provider
+ * efforts. Host-side capability checks (a delegation's preflight, the Adapter's
+ * final gate) compare a named level against this list; `ThinkingOptions.choices`
+ * cannot answer that, because it folds aliases into one offered value and would
+ * reject levels the model accepts.
+ */
+export async function managedThinkingLevels(raw: string): Promise<ModelThinkingLevel[]> {
+  const runtime = await ModelRuntime.create({ allowModelNetwork: false });
+  return getSupportedThinkingLevels(resolveModel(raw, runtime));
+}
+
+/** The same raw list for a Tenant's custom provider model. */
+export function customThinkingLevels(raw: string, definition: Omit<CustomProviderDefinition, "apiKey">): ModelThinkingLevel[] {
+  const selected = definition.models.find(model => `${definition.id}/${model.id}` === raw.trim());
+  if (!selected) throw new Error(`Custom model ${raw} is unavailable.`);
+  return getSupportedThinkingLevels(resolveCustomModel(definition, selected).model);
+}
+
 /** Preview the exact same metadata before a provider has been saved. */
 export function customModelThinkingOptions(api: CustomProviderProtocol, model: CustomModelDefinition): ThinkingOptions {
   const resolved = resolveCustomModel({ id: "custom-preview", api, baseUrl: "" }, model);

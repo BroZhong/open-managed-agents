@@ -2293,14 +2293,48 @@
           "maxSteps": {
             "type": "integer"
           },
+          "subagentType": {
+            "type": "string",
+            "description": "Role name, for query and display; absent for general-purpose and for records created before named roles existed. Always equals the frozen snapshot's name when both are present."
+          },
+          "subagent": {
+            "$ref": "#/components/schemas/SubagentSnapshot"
+          },
           "effectiveConfig": {
             "type": "object",
             "properties": {
-              "model": {},
-              "thinking": {},
-              "maxSteps": {},
-              "modelSource": {},
-              "thinkingSource": {}
+              "model": {
+                "type": "string",
+                "description": "The model the execution actually ran with."
+              },
+              "modelSource": {
+                "type": "string",
+                "enum": [
+                  "subagent",
+                  "parent",
+                  "override",
+                  "agent"
+                ],
+                "description": "How the model was chosen. New records write \"subagent\" (the Child Session's frozen role) or \"parent\" (inherited from the calling parent Turn). \"override\" and \"agent\" appear only on records accepted before named roles existed."
+              },
+              "thinking": {
+                "type": "string",
+                "description": "The thinking level the execution actually ran with. A caller's tool argument that a role's level replaced is never reported here."
+              },
+              "thinkingSource": {
+                "type": "string",
+                "enum": [
+                  "subagent",
+                  "override",
+                  "agent",
+                  "model_default",
+                  "model-default"
+                ],
+                "description": "How the thinking level was chosen. New records write \"subagent\" (the Child Session's frozen role), \"override\" (the caller's tool argument), \"agent\" (the Agent's preference, adapted to the model) or \"model_default\". \"model-default\" is the legacy spelling found on older records and means the same as \"model_default\"."
+              },
+              "maxSteps": {
+                "type": "integer"
+              }
             }
           },
           "result": {
@@ -2422,6 +2456,31 @@
           "updatedAt"
         ]
       },
+      "SubagentSnapshot": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Role name the Child Session was created with. Later edits, renames or deletions of the Agent's roles never change it."
+          },
+          "model": {
+            "type": "string",
+            "description": "The role's fixed model, when it configured one; otherwise the child inherited the calling parent Turn model."
+          },
+          "thinking": {
+            "type": "string",
+            "description": "The role's fixed thinking level, when it configured one."
+          },
+          "system": {
+            "type": "string",
+            "description": "The role's own instructions, injected into this Child Session only."
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "description": "The role configuration frozen when this execution's Child Session was created, read from the Child Session itself — never the Agent's current roles."
+      },
       "DelegationOrigin": {
         "type": "object",
         "properties": {
@@ -2433,6 +2492,16 @@
           },
           "parentToolUseId": {
             "type": "string"
+          },
+          "subagent": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/SubagentSnapshot"
+              },
+              {
+                "description": "Frozen role of this Child Session; absent for general-purpose and for records created before named roles existed."
+              }
+            ]
           }
         },
         "required": [

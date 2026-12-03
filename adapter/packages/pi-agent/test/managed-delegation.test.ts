@@ -13,7 +13,7 @@ describe("Host delegation tool boundary", () => {
     expect(host.delegate).toHaveBeenCalledWith({ prompt: "write a file", runInBackground: false }, { toolUseId: "tool-id", signal: undefined });
     expect(JSON.stringify(tools[0].parameters)).not.toContain("worktree");
     expect(tools[0].parameters).not.toHaveProperty("properties.model");
-    expect(tools[0].description).toContain("same model as the calling parent Turn");
+    expect(tools[0].description).toContain("Host configuration, not tool parameters");
   });
 });
 
@@ -60,8 +60,31 @@ describe("delegation validation", () => {
     await tool.execute("default", { prompt: "task" }, undefined, undefined, {} as never);
     expect(host.delegate).toHaveBeenCalledWith({ prompt: "task", runInBackground: false }, expect.anything());
   });
-  it("does not accept business subtypes or invalid execution budgets", async () => {
+  it("forwards a named role as the Host-resolved subagent type", async () => {
+    const host = capability();
+    const tool = buildSubagentTools(host)[0];
+    await tool.execute("create", { prompt: "task", subagent_type: "reviewer" }, undefined, undefined, {} as never);
+    expect(host.delegate).toHaveBeenLastCalledWith({ prompt: "task", runInBackground: false, subagentType: "reviewer" }, expect.anything());
+    await tool.execute("resume", { prompt: "task", resume: "child", subagent_type: "reviewer" }, undefined, undefined, {} as never);
+    expect(host.delegate).toHaveBeenLastCalledWith({ prompt: "task", resume: "child", runInBackground: false, subagentType: "reviewer" }, expect.anything());
+    for (const value of ["", " "]) {
+      await expect(tool.execute("invalid", { prompt: "task", subagent_type: value }, undefined, undefined, {} as never)).rejects.toThrow("subagent_type must be a non-empty string");
+    }
+    expect(host.delegate).toHaveBeenCalledTimes(2);
+  });
+  it("rejects invalid execution budgets the Host does not accept", async () => {
     const tool = buildSubagentTools(capability())[0];
-    for (const args of [{ subagent_type: "storyboard" }, { max_steps: 0 }, { max_steps: 1001 }, { max_steps: 2.5 }]) await expect(tool.execute("id", { prompt: "task", ...args }, undefined, undefined, {} as never)).rejects.toThrow();
+    for (const args of [{ max_steps: 0 }, { max_steps: 1001 }, { max_steps: 2.5 }]) await expect(tool.execute("id", { prompt: "task", ...args }, undefined, undefined, {} as never)).rejects.toThrow();
+  });
+  it("keeps the tool description static and points at the Host's role section", () => {
+    const tools = buildSubagentTools(capability());
+    // Roles are per Agent and change between Turns: the tool's own text never
+    // enumerates them, so it does not vary with configuration.
+    expect(buildSubagentTools(capability()).map((tool) => tool.description)).toEqual(tools.map((tool) => tool.description));
+    expect(tools[0].description).toContain("<available_subagents>");
+    expect(tools[0].description).toContain("general-purpose");
+    expect(tools[0].parameters).not.toHaveProperty("properties.system");
+    expect(tools[0].parameters).not.toHaveProperty("properties.instruction");
+    expect(tools[0].parameters).not.toHaveProperty("properties.provider");
   });
 });

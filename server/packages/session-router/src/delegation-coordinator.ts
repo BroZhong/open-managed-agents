@@ -1,9 +1,9 @@
 import type {
-  DelegationCaller, DelegationExecution, DelegationOutcome, DelegationStore,
+  Agent, AgentSubagent, DelegationCaller, DelegationExecution, DelegationOutcome, DelegationStore,
   DelegationWait, PendingEventFence, PendingEventStore, Session,
-  SessionStore, StoredEvent, TurnConfig,
+  SessionStore, StoredEvent, SubagentSnapshot, TurnConfig,
 } from "@oma-server/store";
-import { PendingEventClaimLostError, presentContextData, presentEvent } from "@oma-server/store";
+import { PendingEventClaimLostError, presentContextData, presentEvent, subagentSnapshot } from "@oma-server/store";
 import type {
   AdapterExecution, AgentToolResultEvent, HostSubagentCapability,
   SubagentCallContext,
@@ -13,6 +13,13 @@ import type { DanglingCallResolver, RepairResult } from "./dangling-call-results
 
 export interface DelegationRun {
   session: Session;
+  /**
+   * The Agent this Turn resolved its configuration from (#362): the live Agent
+   * for a top-level Session, the durable snapshot for a Loop occurrence. Its
+   * `subagents` are the roles the Turn discovered, so a role edited mid-Turn
+   * applies from the next Turn. Absent ⇒ the Session's own snapshot.
+   */
+  agent?: Agent;
   turnId: string;
   fence: PendingEventFence;
   signal: AbortSignal;
@@ -43,6 +50,14 @@ interface CoordinatorDeps {
   maxConcurrent: number;
   /** Fallback poll of a synchronous wait, for a lost child-completion hint. */
   pollMs?: number;
+  /**
+   * Read-only capability check of a delegation's target model and thinking
+   * level (#362), run before the execution is accepted: a refusal creates no
+   * Child Session and takes no admission place. Absent ⇒ no preflight; the
+   * Adapter's final gate still applies.
+   */
+  modelCapabilities?: (input: { tenantId: string; model: string; thinking?: string }) =>
+    Promise<{ ok: true } | { ok: false; error: string }>;
 }
 
 /**
@@ -75,6 +90,40 @@ export class DelegationCoordinator {
     };
   }
 
+  /** The roles this Turn discovered: the Agent's, or the Session snapshot's for a Loop occurrence. */
+  private roles(run: DelegationRun): AgentSubagent[] {
+    return (run.agent ?? run.session.agent).subagents ?? [];
+  }
+
+  /**
+   * The role a new child is created with. `general-purpose` (the default) has
+   * none; any other name must be one this Agent lists, so another Agent's
+   * roles are invisible and an unknown one creates nothing.
+   */
+  private role(run: DelegationRun, name: string | undefined): AgentSubagent | undefined {
+    if (name === undefined || name === "general-purpose") return undefined;
+    const role = this.roles(run).find((candidate) => candidate.name === name);
+    if (!role) throw new Error(`Unknown subagent_type "${name}": this Agent has no such role. Use one listed in <available_subagents>, or omit subagent_type for general-purpose.`);
+    return role;
+  }
+
+  /**
+   * The role a resume keeps: the snapshot frozen on the Child Session when it
+   * was created (#362), never the Agent's current roles. Naming the same role
+   * is allowed; naming another is a tool error. A child the call cannot access
+   * is left to `accept`, whose guidance tells the model how to recover.
+   */
+  private async frozenRole(run: DelegationRun, input: { resume?: string; subagentType?: string }): Promise<SubagentSnapshot | undefined> {
+    if (!input.resume) return undefined;
+    const child = await this.deps.store.getChild(run.session.tenantId, input.resume);
+    const snapshot = child?.delegation?.subagent;
+    const name = snapshot?.name ?? "general-purpose";
+    if (child && input.subagentType !== undefined && input.subagentType !== name) {
+      throw new Error(`This Child Session was created as subagent_type "${name}"; resume it without subagent_type or with the same one.`);
+    }
+    return snapshot;
+  }
+
   async assertOwner(run: DelegationRun): Promise<void> {
     run.signal.throwIfAborted();
     await this.assertClaim(run);
@@ -94,27 +143,59 @@ export class DelegationCoordinator {
       delegate: async (input, context) => {
         await this.assertOwner(run);
         if (run.session.delegation) throw new Error("Nested delegation is not supported");
-        if ("model" in input) throw new Error("Delegated model overrides are not supported; children inherit the calling parent Turn model");
+        if ("model" in input) throw new Error("Delegated model overrides are not supported; a Child Session runs its role's configured model or inherits the calling parent Turn model");
         const parentModel = run.effectiveConfig?.model;
         if (typeof parentModel !== "string" || !parentModel.trim()) throw new Error("Parent Turn model has not been resolved");
         if (run.session.agent.sandbox?.enabled === false) throw new Error("Delegation requires a managed Sandbox");
         if ("maxSteps" in input || "max_steps" in input) throw new Error("Delegated budget overrides are not supported; the Host assigns the execution budget");
-        const maxSteps = this.deps.maxSteps;
-        const execution = await this.deps.store.accept({
-          ...this.caller(run, context.toolUseId),
-          prompt: input.prompt,
-          mode: input.runInBackground ? "async" : "sync",
-          resume: input.resume,
-          parentModel,
-          thinking: input.thinking,
-          maxSteps,
-          // Beyond it the store refuses the call; the tool error tells the
-          // model to wait for a child to finish (ADR-0027).
-          maxConcurrent: this.deps.maxConcurrent,
-          apiKeyId: run.apiKeyId,
-          sandboxSessionId: run.session.id,
-          parentThinking: waitConfig(run).thinking,
-        }, run.fence);
+        // A retried call is the execution it already accepted (#362): its
+        // identity, not the role, answers it, so a role edited or deleted
+        // since the acceptance creates no second Child Session and no error.
+        const [accepted] = await this.deps.store.listExecutions(run.session.tenantId, {
+          callerSessionId: run.session.id, callerTurnId: run.turnId, callerToolUseId: context.toolUseId, limit: 1,
+        });
+        let execution: DelegationExecution;
+        if (accepted) {
+          execution = accepted;
+        } else {
+          // Which role this call runs (#362). A new child names one; a resume
+          // keeps the role frozen on the Child Session, whatever the Agent's
+          // roles are now, and may only name that same one.
+          const frozen = await this.frozenRole(run, input);
+          const role = input.resume ? undefined : this.role(run, input.subagentType);
+          const snapshot = frozen ?? (role ? subagentSnapshot(role) : undefined);
+          const model = snapshot?.model ?? parentModel;
+          // Role thinking outranks the tool argument; both are validated below
+          // before anything is written.
+          const thinking = snapshot?.thinking ?? input.thinking;
+          // A read-only preflight, so an unavailable model or an unsupported level
+          // creates nothing and takes no admission place (ADR-0027).
+          if (this.deps.modelCapabilities) {
+            const verdict = await this.deps.modelCapabilities({
+              tenantId: run.session.tenantId, model, ...(thinking !== undefined ? { thinking } : {}),
+            });
+            if (verdict.ok === false) throw new Error(verdict.error);
+          }
+          const roleName = snapshot?.name ?? "general-purpose";
+          const maxSteps = this.deps.maxSteps;
+          execution = await this.deps.store.accept({
+            ...this.caller(run, context.toolUseId),
+            prompt: input.prompt,
+            mode: input.runInBackground ? "async" : "sync",
+            resume: input.resume,
+            parentModel,
+            thinking,
+            ...(snapshot ? { subagent: snapshot } : {}),
+            ...(roleName !== "general-purpose" ? { subagentType: roleName } : {}),
+            maxSteps,
+            // Beyond it the store refuses the call; the tool error tells the
+            // model to wait for a child to finish (ADR-0027).
+            maxConcurrent: this.deps.maxConcurrent,
+            apiKeyId: run.apiKeyId,
+            sandboxSessionId: run.session.id,
+            parentThinking: waitConfig(run).thinking,
+          }, run.fence);
+        }
         // Persist the wait before waitForResult wakes the child, so a replacement
         // owner resumes this Turn even if the child finishes after this one is lost.
         if (execution.mode === "sync") {

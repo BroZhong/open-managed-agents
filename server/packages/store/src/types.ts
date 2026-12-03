@@ -117,6 +117,18 @@ export function withoutSubagents(agent: Agent): Agent {
 }
 
 /**
+ * The frozen copy of a role a Child Session is created with (#362): only the
+ * fields the role actually configures, so a field added to the role later
+ * never appears on an existing child.
+ */
+export function subagentSnapshot(role: Pick<AgentSubagent, "name" | "model" | "thinking" | "system">): SubagentSnapshot {
+  return { name: role.name,
+    ...(role.model ? { model: role.model } : {}),
+    ...(role.thinking ? { thinking: role.thinking } : {}),
+    ...(role.system ? { system: role.system } : {}) };
+}
+
+/**
  * A Workspace is the OSS-backed home of a Session's artifacts.
  *
  * There is only one kind of Workspace: a user-supplied ID is used as-is, and

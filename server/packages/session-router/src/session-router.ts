@@ -38,7 +38,7 @@ import { TurnJournal, type JournalEvent } from "./turn-journal.js";
 import { InFlightCalls } from "./in-flight-calls.js";
 import { danglingToolCalls, planResume, type DanglingToolCall, type RecoveryError, type ResumeFacts, type Takeover } from "./plan-resume.js";
 import { repairResult, type DanglingCallResolver, type RepairCause } from "./dangling-call-results.js";
-import { childInstructions } from "./subagent-instructions.js";
+import { availableSubagentsSection, childInstructions } from "./subagent-instructions.js";
 import { INSTALL_ATTEMPT_STOPPED, SkillInstallSpans, skillInstallKey, unendedSkillInstalls, type SkillInstallEndData } from "./skill-install-spans.js";
 import { PREPARE_ATTEMPT_STOPPED, SandboxPrepareSpans, sandboxPrepareKey, unendedSandboxPrepares, type SandboxPrepareEndData } from "./sandbox-prepare-spans.js";
 
@@ -179,6 +179,14 @@ export interface SessionRouterDeps {
    */
   maxConcurrentSubagents?: number;
   maxSubagentModelSteps?: number;
+  /**
+   * Read-only capability check of a delegation's target model and thinking
+   * level (#362), run before the execution is accepted: a refusal creates no
+   * Child Session and takes no admission place. The Adapter's final gate
+   * remains the backstop. Absent ⇒ no preflight.
+   */
+  subagentModelCapabilities?: (input: { tenantId: string; model: string; thinking?: string }) =>
+    Promise<{ ok: true } | { ok: false; error: string }>;
   eventLogStore: EventLogStore;
   pendingEventStore: PendingEventStore;
   sessionStore: SessionStore;
@@ -348,6 +356,7 @@ export class SessionRouter {
     if (deps.delegationStore) this.delegations = new DelegationCoordinator({
       store: deps.delegationStore, pending: deps.pendingEventStore,
       sessions: deps.sessionStore, maxSteps, maxConcurrent,
+      modelCapabilities: deps.subagentModelCapabilities,
       check: (sessionId) => this.checkSession(sessionId),
       wake: (sessionId) => {
         if (deps.wakeSession) { deps.wakeSession(sessionId); return; }
@@ -1533,7 +1542,12 @@ export class SessionRouter {
       // input that has no DelegationExecution record for this pending event.
       // A Child Session runs without its Agent's `system` (#361): that text
       // describes the parent's orchestration role, which a child cannot use.
-      if (claimedSession.delegation) currentAgent = { ...currentAgent, system: "", mcpServers: undefined };
+      // Its frozen role's fixed model applies to every Turn of the child, direct
+      // user input and takeover included (#362); the role's instructions and
+      // thinking come from the same snapshot below.
+      const frozenRole = claimedSession.delegation?.subagent;
+      if (claimedSession.delegation) currentAgent = { ...currentAgent, system: "", mcpServers: undefined,
+        ...(frozenRole?.model ? { model: frozenRole.model } : {}) };
       // A Turn keeps the model and thinking its first attempt ran with, so
       // an edit mid-Turn applies from the next Turn; its prompt, Skills and
       // MCP servers are the current ones (#253). A Child execution's own
@@ -1666,7 +1680,7 @@ export class SessionRouter {
       if (!session) {
         throw new Error(`Cannot run turn: session ${sessionId} not found`);
       }
-      const delegationRun: DelegationRun = { session, turnId, fence: pendingFence,
+      const delegationRun: DelegationRun = { session, agent: currentAgent, turnId, fence: pendingFence,
         signal: turnController.signal, apiKeyId: pendingEvent.apiKeyId,
         effectiveConfig: { model: currentAgent.model }, journal, onWait: (toolUseId) => calls.waits(toolUseId) };
       attemptWrites.delegationRun = delegationRun;
@@ -1730,12 +1744,19 @@ export class SessionRouter {
       // Skills are not materialized on the Host — the Turn's Sandbox installs
       // them (ADR-0022); the adapter is pointed at their in-sandbox
       // `/skills/<skill-name>` roots below.
+      // A Child Session's frozen role instructions (#362) sit between the fixed
+      // sub-task instructions and the Workspace constraints, and only ever on
+      // that one Child Session. A top-level Session's roles are discovered
+      // after its Workspace constraints: names and descriptions only, never a
+      // role's model, thinking or instructions.
       let appendSystemPrompt: string[];
       if (session.delegation) {
-        appendSystemPrompt = childInstructions({ sandboxed: Boolean(lease) });
+        appendSystemPrompt = childInstructions({ sandboxed: Boolean(lease), ...(frozenRole?.system ? { system: frozenRole.system } : {}) });
       } else {
         appendSystemPrompt = await this.assembleAgentFiles(currentAgent);
         if (lease) appendSystemPrompt.push(WORKSPACE_INSTRUCTIONS);
+        const roles = availableSubagentsSection(currentAgent.subagents ?? []);
+        if (roles) appendSystemPrompt.push(roles);
       }
       if (stopped) return;
       const skillPaths = equippedSkills.map(({ descriptor }) => `/skills/${descriptor.name}`);
@@ -1776,9 +1797,13 @@ export class SessionRouter {
           adapterInput.subagents = this.delegations.capability(delegationRun);
         }
         if (session.delegation) {
+          // A role's pinned level is resolved strictly, never clamped into
+          // another one, and is recorded as the role's rather than an override.
+          const thinking = delegationExecution?.thinking ?? frozenRole?.thinking;
           adapterInput.execution = {
             isChild: true, maxModelSteps: delegationExecution?.maxSteps ?? 500,
-            thinking: delegationExecution?.thinking,
+            ...(thinking !== undefined ? { thinking } : {}),
+            ...(frozenRole?.thinking !== undefined ? { thinkingSource: "subagent" as const } : {}),
             ...(delegationExecution && this.delegations
               ? { steering: this.delegations.steering(delegationRun, delegationExecution) }
               : {}),
