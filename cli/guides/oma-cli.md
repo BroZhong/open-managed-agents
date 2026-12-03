@@ -72,6 +72,46 @@ Session delete uses POST deleted:true to hide it; it does not terminate executio
 Workspace delete hides it and its associated Sessions; neither soft-delete frees
 file storage or offers a recovery API. Agent delete has no cascade guarantee.
 
+## Subagent roles
+
+An Agent can name up to 32 subagent roles its main Session may delegate to.
+`agent create` and `agent update` take the complete list as `--body` (JSON,
+@file or stdin), never one role at a time:
+
+```sh
+oma-cli agent update --agent-id agent-example --body '{"subagents":[
+  {"name":"reviewer","description":"Reviews the diff and lists defects","thinking":"low"},
+  {"name":"narrator","description":"Writes episode narration","model":"example-model",
+   "system":"Write narration only."}
+]}'
+oma-cli agent update --agent-id agent-example --body '{"subagents":[]}'
+```
+
+Each role has `name`, required `description` and optional `model`, `thinking`,
+`system`. `name` must match `^[a-z][a-z0-9_-]{0,63}$`, be unique in the Agent
+and may not be `general-purpose`. `description` is required, non-blank after
+trimming, at most 300 characters, and all descriptions together are at most
+8,000 characters. `model` is a model name of at most 500 characters; `thinking`
+is `off`, `minimal`, `low`, `medium`, `high`, `xhigh` or `max`. `system` holds
+that role's own instructions, at most 50,000 characters, and is stored as
+absent when blank. An omitted or `null` `model` inherits the calling Turn's
+model; an omitted or `null` `thinking` sets no role override; unset optional
+fields come back absent, never `null`.
+
+Unknown role keys and every limit above fail with exit 2 before any request.
+Sending `subagents: []` clears all roles; omitting the field keeps the stored
+ones. The list is replaced, not merged: `agent get`, edit the list, send it.
+`agent get` and `agent list` show the roles as stored; the main Session learns
+only their names and descriptions.
+
+`agent update` also accepts `--expected-updated-at` (or `--body
+expectedUpdatedAt`), an ISO 8601 timestamp such as the `updatedAt` from `agent
+get`. The Host then applies the update only if the Agent still has that
+timestamp; otherwise nothing changes and it answers 409 with code
+`agent_conflict`: exit 5, `error.subtype` `agent_conflict`, the API message
+intact. Read the Agent again and retry against its current `updatedAt`.
+Omitting the field keeps the previous unconditional behaviour.
+
 ## Observe and wait
 
 ```sh
