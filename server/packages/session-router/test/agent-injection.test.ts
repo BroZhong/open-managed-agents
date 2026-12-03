@@ -6,9 +6,11 @@ import {
   InMemoryAgentFileStore,
   InMemorySkillStore,
 } from "@oma-server/store-memory";
-import { packSkillBundle, type Agent } from "@oma-server/store";
+import { packSkillBundle, type Agent, type DelegationOrigin } from "@oma-server/store";
+import { WORKSPACE_INSTRUCTIONS } from "@oma-server/sandbox";
 import type { Adapter, AdapterInput, SessionEvent } from "@open-managed-agents/adapter-core";
 import { journalWriter } from "@open-managed-agents/adapter-mock";
+import { childInstructions, SUBAGENT_BASE_INSTRUCTIONS } from "../src/index.js";
 
 const AGENT: Agent = {
   id: "agent_1",
@@ -49,6 +51,7 @@ async function runOneTurn(deps: {
   skillStore?: InMemorySkillStore;
   agent?: Agent;
   thinking?: Agent["thinking"];
+  delegation?: DelegationOrigin;
 }) {
   const { eventLogStore, pendingEventStore, sessionStore } = createMemoryStores();
   const eventStreamHub = new InProcessEventStreamHub();
@@ -70,6 +73,7 @@ async function runOneTurn(deps: {
     agentId: agent.id,
     agent,
     workspaceId: "ws_test",
+    delegation: deps.delegation,
   });
   if (deps.thinking !== undefined) await sessionStore.setThinking(session.id, deps.thinking);
   await pendingEventStore.enqueue(session.id, {
@@ -160,6 +164,46 @@ describe("session-router: equipped Skills → in-sandbox skillPaths (/skills/<sk
     const skillStore = new InMemorySkillStore();
     const input = await runOneTurn({ skillStore });
     expect(input?.agent.skillPaths).toBeUndefined();
+  });
+});
+
+
+describe("session-router: Child Sessions never inherit the Agent's prompt (#361)", () => {
+  const DELEGATION: DelegationOrigin = {
+    parentSessionId: "sess_parent",
+    parentTurnId: "turn_parent",
+    parentToolUseId: "call_1",
+    sandboxSessionId: "sess_parent",
+  };
+
+  it("replaces the Agent's system and Files with the fixed sub-task instructions", async () => {
+    const agentFileStore = new InMemoryAgentFileStore();
+    await agentFileStore.upsert("tenant_1", "agent_1", "IDENTITY", "PARENT-IDENTITY");
+    await agentFileStore.upsert("tenant_1", "agent_1", "MEMORY", "PARENT-MEMORY");
+
+    // The harness only enqueues an ordinary user input: a Child Session's
+    // restriction is keyed on the Session, not on a DelegationExecution.
+    const input = await runOneTurn({ agentFileStore, delegation: DELEGATION });
+
+    expect(input?.agent.system).toBe("");
+    expect(input?.agent.appendSystemPrompt).toEqual([SUBAGENT_BASE_INSTRUCTIONS]);
+    expect(JSON.stringify(input?.agent)).not.toContain("PARENT-");
+  });
+
+  it("leaves a top-level Session's Agent system and Files untouched", async () => {
+    const agentFileStore = new InMemoryAgentFileStore();
+    await agentFileStore.upsert("tenant_1", "agent_1", "IDENTITY", "I");
+
+    const input = await runOneTurn({ agentFileStore });
+
+    expect(input?.agent.system).toBe("You are helpful");
+    expect(input?.agent.appendSystemPrompt).toEqual(["I"]);
+  });
+
+  it("orders the fixed base instructions before the Workspace constraints", () => {
+    expect(childInstructions({ sandboxed: false })).toEqual([SUBAGENT_BASE_INSTRUCTIONS]);
+    expect(childInstructions({ sandboxed: true }))
+      .toEqual([SUBAGENT_BASE_INSTRUCTIONS, WORKSPACE_INSTRUCTIONS]);
   });
 });
 

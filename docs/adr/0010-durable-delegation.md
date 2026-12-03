@@ -25,6 +25,13 @@ queueing; an accepted child starts as soon as it is claimed, so no execution
 holds or waits for a slot. Coordination transactions lock their Delegation
 Family (the parent Session and its Child Sessions) instead of one global row.
 
+#361 revises §2: a Child Session never receives its Agent's `system` or Agent
+Files. The Host injects a fixed, short `SUBAGENT_BASE_INSTRUCTIONS` instead,
+followed by the Workspace constraints and the equipped Skills' descriptions.
+This is an intentional breaking change: existing `general-purpose` children no
+longer see the parent Agent's identity, and take their business context from
+the delegation prompt or shared Skills.
+
 Accepted. Supersedes ADR-0006's plugin delegation, shared parent ToolExecutor,
 private usage bridge and parent-scoped child lifetime. Retains ADR-0002/0003's
 Host/Adapter boundary and ADR-0009's concurrent Workspace write semantics.
@@ -108,11 +115,26 @@ an unexecuted failed call; a later Turn does not replay them.
 Children expose only `bash`, `read`, `write`, `edit`, `ls`, `grep` and `find`, all
 through their own Sandbox executor. A missing executor fails closed. They do
 not inherit Web/MCP, Host-native tools, nested delegation, or ambient Skills.
-Host-selected system instructions and Skill descriptions may be inherited;
-Skill bodies are read from their Sandbox projections. The parent conversation
-is not copied by default. Each child's full Complete Events and usage belong
-to its child Turn and retain the initiating API key association. No second
-parent-side usage bridge duplicates that accounting.
+
+Children never inherit the Agent's `system` or Agent Files (`IDENTITY`, `SOUL`,
+`USER`, `MEMORY`). Both describe the parent Turn's orchestration role — split
+the work, call `Agent`, use MCP — which a child has no tools for, so inheriting
+them only sets conflicting role instructions and pollutes its context. Every
+Child Session instead gets the fixed Host constant
+`SUBAGENT_BASE_INSTRUCTIONS`: it executes a sub-task delegated by a parent
+Session, works only on that task and its follow-ups, cannot delegate further or
+reach the parent's MCP servers, and its final reply is the task result returned
+to the caller. The prompt then adds the Workspace constraints when the Turn is
+sandboxed and the equipped Skills' descriptions; Skill bodies are read from
+their Sandbox projections. The order holds for every Child Turn — the first
+Delegation Input, `resume`, a direct user input and a Resumed Turn alike —
+because it is keyed on `session.delegation`, not on a
+Delegation Execution.
+Top-level Sessions, Loop Sessions included, keep `agent.system` → Agent Files
+→ Workspace constraints → managed MCP → equipped Skills unchanged. The parent
+conversation is not copied by default. Each child's full Complete Events and
+usage belong to its child Turn and retain the initiating API key association.
+No second parent-side usage bridge duplicates that accounting.
 
 ### 3. Stable Workspace and Sandbox binding
 

@@ -38,6 +38,7 @@ import { TurnJournal, type JournalEvent } from "./turn-journal.js";
 import { InFlightCalls } from "./in-flight-calls.js";
 import { danglingToolCalls, planResume, type DanglingToolCall, type RecoveryError, type ResumeFacts, type Takeover } from "./plan-resume.js";
 import { repairResult, type DanglingCallResolver, type RepairCause } from "./dangling-call-results.js";
+import { childInstructions } from "./subagent-instructions.js";
 import { INSTALL_ATTEMPT_STOPPED, SkillInstallSpans, skillInstallKey, unendedSkillInstalls, type SkillInstallEndData } from "./skill-install-spans.js";
 import { PREPARE_ATTEMPT_STOPPED, SandboxPrepareSpans, sandboxPrepareKey, unendedSandboxPrepares, type SandboxPrepareEndData } from "./sandbox-prepare-spans.js";
 
@@ -1530,7 +1531,9 @@ export class SessionRouter {
       }
       // Child restrictions belong to the Session, including later direct user
       // input that has no DelegationExecution record for this pending event.
-      if (claimedSession.delegation) currentAgent = { ...currentAgent, mcpServers: undefined };
+      // A Child Session runs without its Agent's `system` (#361): that text
+      // describes the parent's orchestration role, which a child cannot use.
+      if (claimedSession.delegation) currentAgent = { ...currentAgent, system: "", mcpServers: undefined };
       // A Turn keeps the model and thinking its first attempt ran with, so
       // an edit mid-Turn applies from the next Turn; its prompt, Skills and
       // MCP servers are the current ones (#253). A Child execution's own
@@ -1722,11 +1725,18 @@ export class SessionRouter {
       if (stopped) return;
 
       // Assemble the Agent's Files into appendSystemPrompt (fixed order, missing
-      // skipped). Skills are not materialized on the Host — the Turn's Sandbox
-      // installs them (ADR-0022); the adapter is pointed at their in-sandbox
+      // skipped). A Child Session gets none of them, and no Agent `system`
+      // (#361): it starts from the fixed sub-task instructions instead.
+      // Skills are not materialized on the Host — the Turn's Sandbox installs
+      // them (ADR-0022); the adapter is pointed at their in-sandbox
       // `/skills/<skill-name>` roots below.
-      const appendSystemPrompt = await this.assembleAgentFiles(currentAgent);
-      if (lease) appendSystemPrompt.push(WORKSPACE_INSTRUCTIONS);
+      let appendSystemPrompt: string[];
+      if (session.delegation) {
+        appendSystemPrompt = childInstructions({ sandboxed: Boolean(lease) });
+      } else {
+        appendSystemPrompt = await this.assembleAgentFiles(currentAgent);
+        if (lease) appendSystemPrompt.push(WORKSPACE_INSTRUCTIONS);
+      }
       if (stopped) return;
       const skillPaths = equippedSkills.map(({ descriptor }) => `/skills/${descriptor.name}`);
       const skillDescriptors = equippedSkills.map(({ descriptor }) => descriptor);
