@@ -4,6 +4,8 @@ export type { Leadership } from './interfaces/leadership.js';
 export { PgAdvisoryLeadership } from './postgres/advisory-leadership.js';
 export type {
   Agent,
+  AgentSubagent,
+  SubagentSnapshot,
   AgentToolConfig,
   AgentMcpServerConfig,
   ManagedMcpServerRef,
@@ -22,7 +24,7 @@ export type {
   Loop,
   LoopDispatch,
 } from "./types.js";
-export { RUNTIMES } from "./types.js";
+export { RUNTIMES, THINKING_LEVELS, withoutSubagents } from "./types.js";
 
 export {
   summarizeTokenUsage,
@@ -33,6 +35,7 @@ export type {
   AgentStore,
   AgentStoreCreateInput,
   AgentStoreUpdateInput,
+  AgentStoreUpdateOptions,
   AgentStoreListOpts,
 } from "./interfaces/agent-store.js";
 
@@ -167,6 +170,7 @@ export type {
 } from "./postgres/index.js";
 
 export {
+  AgentConflictError,
   SkillNameConflictError,
   SkillBundleTooLargeError,
   InvalidSkillFileError,

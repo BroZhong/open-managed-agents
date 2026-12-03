@@ -1,6 +1,6 @@
 import { SHARE_READ_OPERATIONS } from "../lib/share-access.js";
 import type { TenantContext } from "../types.js";
-import { InvalidSkillFileError, SkillBundleTooLargeError, SkillNameConflictError, SkillVersionConflictError } from "@oma-server/store";
+import { AgentConflictError, InvalidSkillFileError, SkillBundleTooLargeError, SkillNameConflictError, SkillVersionConflictError } from "@oma-server/store";
 import { OpenAPIHono } from "@hono/zod-openapi";
 import type { RouteConfig, RouteHandler } from "@hono/zod-openapi";
 import type { Env, Handler } from "hono";
@@ -28,6 +28,10 @@ export function createContractRouter<E extends Env>(): OpenAPIHono<E> {
     },
   });
   router.onError((error, c) => {
+    // An Agent edit whose expectedUpdatedAt lost to a concurrent one (#362).
+    if (error instanceof AgentConflictError) {
+      return c.json({ error: error.message, code: error.code }, 409);
+    }
     if (error instanceof SkillNameConflictError) {
       return c.json({ error: error.message, code: error.code }, 409);
     }

@@ -1,5 +1,5 @@
 import type { OpenAPIHono } from "@hono/zod-openapi";
-import { RUNTIMES, type AgentStore, type Runtime } from "@oma-server/store";
+import { RUNTIMES, THINKING_LEVELS, type AgentStore, type AgentSubagent, type Runtime, type ThinkingLevel } from "@oma-server/store";
 import type { TenantContext } from "../types.js";
 import {
   normalizeManagedMcpRefs,
@@ -18,7 +18,79 @@ type Env = {
   };
 };
 
-const VALID_THINKING_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
+const SUBAGENT_FIELDS = new Set(["name", "description", "model", "thinking", "system"]);
+const SUBAGENT_NAME = /^[a-z][a-z0-9_-]{0,63}$/;
+const SUBAGENTS_LIMIT = 32;
+const SUBAGENT_DESCRIPTION_LIMIT = 300;
+const SUBAGENTS_DESCRIPTION_TOTAL_LIMIT = 8000;
+const SUBAGENT_MODEL_LIMIT = 500;
+const SUBAGENT_SYSTEM_LIMIT = 50_000;
+
+/**
+ * Validate and normalize an Agent's named subagent roles (#362). Unknown
+ * fields are refused rather than dropped; unset optional fields are omitted
+ * (never null). Roles are stored as given, trimmed where the contract says.
+ */
+function normalizeSubagents(value: unknown): { roles: AgentSubagent[] } | { error: string } {
+  if (!Array.isArray(value)) return { error: "subagents must be an array" };
+  if (value.length > SUBAGENTS_LIMIT) {
+    return { error: `subagents may contain at most ${SUBAGENTS_LIMIT} roles` };
+  }
+  const roles: AgentSubagent[] = [];
+  const names = new Set<string>();
+  let descriptionChars = 0;
+  for (const [index, raw] of value.entries()) {
+    const at = `subagents[${index}]`;
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return { error: `${at} must be an object` };
+    const item = raw as Record<string, unknown>;
+    for (const key of Object.keys(item)) {
+      if (!SUBAGENT_FIELDS.has(key)) return { error: `${at}.${key} is not a supported role field` };
+    }
+    if (typeof item.name !== "string" || !item.name) return { error: `${at}.name is required` };
+    if (!SUBAGENT_NAME.test(item.name)) {
+      return { error: `${at}.name must match ${SUBAGENT_NAME.source}` };
+    }
+    if (item.name === "general-purpose") {
+      return { error: `${at}.name "general-purpose" is reserved for the built-in role` };
+    }
+    if (names.has(item.name)) return { error: `${at}.name "${item.name}" is used by another role` };
+    names.add(item.name);
+    const description = typeof item.description === "string" ? item.description.trim() : "";
+    if (!description) return { error: `${at}.description is required` };
+    if (description.length > SUBAGENT_DESCRIPTION_LIMIT) {
+      return { error: `${at}.description must be at most ${SUBAGENT_DESCRIPTION_LIMIT} characters` };
+    }
+    descriptionChars += description.length;
+    if (descriptionChars > SUBAGENTS_DESCRIPTION_TOTAL_LIMIT) {
+      return { error: `subagents descriptions may total at most ${SUBAGENTS_DESCRIPTION_TOTAL_LIMIT} characters` };
+    }
+    const role: AgentSubagent = { name: item.name, description };
+    if (item.model !== undefined && item.model !== null) {
+      const model = typeof item.model === "string" ? item.model.trim() : "";
+      if (!model) return { error: `${at}.model must be a non-empty string or null` };
+      if (model.length > SUBAGENT_MODEL_LIMIT) {
+        return { error: `${at}.model must be at most ${SUBAGENT_MODEL_LIMIT} characters` };
+      }
+      role.model = model;
+    }
+    if (item.thinking !== undefined && item.thinking !== null) {
+      if (!THINKING_LEVELS.includes(item.thinking as ThinkingLevel)) {
+        return { error: `${at}.thinking must be one of: ${THINKING_LEVELS.join(", ")}` };
+      }
+      role.thinking = item.thinking as ThinkingLevel;
+    }
+    if (item.system !== undefined && item.system !== null) {
+      if (typeof item.system !== "string") return { error: `${at}.system must be a string or null` };
+      if (item.system.length > SUBAGENT_SYSTEM_LIMIT) {
+        return { error: `${at}.system must be at most ${SUBAGENT_SYSTEM_LIMIT} characters` };
+      }
+      // Whitespace-only instructions are the same as none.
+      if (item.system.trim()) role.system = item.system;
+    }
+    roles.push(role);
+  }
+  return { roles };
+}
 
 /**
  * `sandbox` holds whether the Agent runs in a Sandbox, nothing else: what it
@@ -77,7 +149,7 @@ export function agentRoutes(agentStore: AgentStore, environments?: Pick<Environm
       return c.json({ error: "Invalid JSON body" }, 400);
     }
 
-    const { name, description, model, thinking, system, runtime, tools, mcpServers, skills, sandbox, environmentId } = body;
+    const { name, description, model, thinking, system, runtime, tools, mcpServers, skills, sandbox, environmentId, subagents } = body;
     const tenant = c.get("tenant");
     let normalizedMcpServers = mcpServers;
 
@@ -93,8 +165,8 @@ export function agentRoutes(agentStore: AgentStore, environments?: Pick<Environm
     if (!system || typeof system !== "string") {
       return c.json({ error: "system is required" }, 400);
     }
-    if (thinking != null && !VALID_THINKING_LEVELS.includes(thinking)) {
-      return c.json({ error: `thinking must be one of: ${VALID_THINKING_LEVELS.join(", ")}` }, 400);
+    if (thinking != null && !THINKING_LEVELS.includes(thinking)) {
+      return c.json({ error: `thinking must be one of: ${THINKING_LEVELS.join(", ")}` }, 400);
     }
     if (!runtime || typeof runtime !== "string") {
       return c.json({ error: "runtime is required" }, 400);
@@ -122,6 +194,10 @@ export function agentRoutes(agentStore: AgentStore, environments?: Pick<Environm
       const invalid = validateSandbox(sandbox);
       if (invalid) return c.json(invalid, 400);
     }
+    const normalizedSubagents = subagents === undefined ? undefined : normalizeSubagents(subagents);
+    if (normalizedSubagents && "error" in normalizedSubagents) {
+      return c.json({ error: normalizedSubagents.error }, 400);
+    }
     const bound = await binding(tenant.tenantId, environmentId, sandboxed(sandbox));
 
     const agent = await agentStore.create({
@@ -136,6 +212,7 @@ export function agentRoutes(agentStore: AgentStore, environments?: Pick<Environm
       mcpServers: normalizedMcpServers,
       skills,
       sandbox,
+      ...(normalizedSubagents ? { subagents: normalizedSubagents.roles } : {}),
       ...(bound ? { environmentId: bound } : {}),
     });
 
@@ -241,8 +318,8 @@ export function agentRoutes(agentStore: AgentStore, environments?: Pick<Environm
     if (body.description !== undefined) updateInput.description = body.description;
     if (body.model !== undefined) updateInput.model = body.model;
     if (body.thinking !== undefined) {
-      if (body.thinking !== null && !VALID_THINKING_LEVELS.includes(body.thinking)) {
-        return c.json({ error: `thinking must be one of: ${VALID_THINKING_LEVELS.join(", ")}` }, 400);
+      if (body.thinking !== null && !THINKING_LEVELS.includes(body.thinking)) {
+        return c.json({ error: `thinking must be one of: ${THINKING_LEVELS.join(", ")}` }, 400);
       }
       updateInput.thinking = body.thinking;
     }
@@ -252,10 +329,24 @@ export function agentRoutes(agentStore: AgentStore, environments?: Pick<Environm
     if (body.mcpServers !== undefined) updateInput.mcpServers = body.mcpServers;
     if (body.skills !== undefined) updateInput.skills = body.skills;
     if (body.sandbox !== undefined) updateInput.sandbox = body.sandbox;
+    if (body.subagents !== undefined) {
+      const normalized = normalizeSubagents(body.subagents);
+      if ("error" in normalized) return c.json({ error: normalized.error }, 400);
+      updateInput.subagents = normalized.roles;
+    }
+    let expectedUpdatedAt: Date | undefined;
+    if (body.expectedUpdatedAt !== undefined) {
+      expectedUpdatedAt = typeof body.expectedUpdatedAt === "string" ? new Date(body.expectedUpdatedAt) : new Date(NaN);
+      if (Number.isNaN(expectedUpdatedAt.getTime())) {
+        return c.json({ error: "expectedUpdatedAt must be an ISO 8601 timestamp" }, 400);
+      }
+    }
     const bound = await binding(tenant.tenantId, body.environmentId, sandboxed(body.sandbox ?? existing.sandbox), existing.environmentId);
     if (bound !== undefined) updateInput.environmentId = bound;
 
-    const updated = await agentStore.update(id, updateInput);
+    // The precondition is judged inside the UPDATE itself, so a concurrent
+    // write between the read above and this write can never be overwritten.
+    const updated = await agentStore.update(id, updateInput, expectedUpdatedAt ? { expectedUpdatedAt } : {});
     if (!updated) {
       return c.json({ error: "Not found" }, 404);
     }

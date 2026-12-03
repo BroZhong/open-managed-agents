@@ -1,5 +1,5 @@
 import { z } from "@hono/zod-openapi";
-import { RUNTIMES } from "@oma-server/store";
+import { RUNTIMES, THINKING_LEVELS } from "@oma-server/store";
 
 export const DateTimeSchema = z.iso.datetime().openapi({
   description: "ISO 8601 timestamp",
@@ -72,6 +72,53 @@ export const AgentSandboxConfigSchema = z
     description: "Whether the Agent's Turns run in a Sandbox. What the Sandbox runs is the Agent's Environment (environmentId): sandbox.image and sandbox.env were removed and are refused with 400 sandbox_image_removed / sandbox_env_removed.",
   });
 
+export const AgentSubagentSchema = z
+  .object({
+    name: z.string().openapi({ example: "researcher", description: "The role's identifier, used as the Agent tool's subagent_type." }),
+    description: z.string().openapi({ description: "What the role is for; shown to the main Session when it discovers roles." }),
+    model: z.string().optional().openapi({ description: "The role's fixed model; absent inherits the calling parent Turn's model." }),
+    thinking: z.enum(THINKING_LEVELS).optional().openapi({ description: "The role's fixed thinking level; absent applies no role override." }),
+    system: z.string().optional().openapi({ description: "The role's own system instructions; the parent Agent's instructions are never joined with it." }),
+  })
+  .openapi("AgentSubagent", {
+    description: "A named role configured on an Agent. Unset optional fields are omitted; the array is always present, empty when the Agent has no roles.",
+  });
+
+export const AgentSubagentInputSchema = z
+  .object({
+    name: z
+      .string({ error: "name is required" })
+      .regex(/^[a-z][a-z0-9_-]{0,63}$/, { error: "name must match ^[a-z][a-z0-9_-]{0,63}$ and may not be general-purpose" })
+      .openapi({ example: "researcher", description: "Unique within the Agent; `general-purpose` is reserved for the built-in role." }),
+    description: z
+      .string({ error: "description is required" })
+      .trim()
+      .min(1, { error: "description is required" })
+      .max(300, { error: "description must be at most 300 characters" })
+      .openapi({ description: "Trimmed, non-empty; all roles' descriptions may total at most 8000 characters." }),
+    model: z
+      .string()
+      .trim()
+      .min(1, { error: "model must be a non-empty string or null" })
+      .max(500, { error: "model must be at most 500 characters" })
+      .nullable()
+      .optional()
+      .openapi({ description: "A built-in catalog or tenant Model Provider model. null/omitted inherits the calling parent Turn's model." }),
+    thinking: z.enum(THINKING_LEVELS).nullable().optional().openapi({
+      description: "The role's thinking level; only the enum is checked when saving (no Runner call). null/omitted applies no role override.",
+    }),
+    system: z
+      .string()
+      .max(50_000, { error: "system must be at most 50000 characters" })
+      .nullable()
+      .optional()
+      .openapi({ description: "The role's own system instructions. null/omitted/whitespace-only means none." }),
+  })
+  .strict()
+  .openapi("AgentSubagentInput", {
+    description: "A named role. Unknown fields are refused (400).",
+  });
+
 export const AgentSchema = z
   .object({
     id: z.string().openapi({ example: "agent_abc123" }),
@@ -86,6 +133,9 @@ export const AgentSchema = z
     mcpServers: z.array(ManagedMcpServerRefSchema).optional(),
     skills: z.array(z.string()).optional(),
     sandbox: AgentSandboxConfigSchema.optional(),
+    subagents: z.array(AgentSubagentSchema).openapi({
+      description: "The Agent's named roles; always present, [] when it has none.",
+    }),
     environmentId: z.string().optional().openapi({
       example: "env_video_production",
       description: "The Environment the Agent's new Sessions run in unless a Session names another. Every Sandboxed Agent has one; absent only for an Agent without a Sandbox.",
@@ -128,6 +178,13 @@ export const CreateAgentInputSchema = z
       .array(z.string(), { error: "skills must be an array" })
       .optional(),
     sandbox: AgentSandboxConfigSchema.optional(),
+    subagents: z
+      .array(AgentSubagentInputSchema, { error: "subagents must be an array" })
+      .max(32, { error: "subagents may contain at most 32 roles" })
+      .optional()
+      .openapi({
+        description: "The Agent's named roles, at most 32. Creating without them makes an Agent with none; an update that omits them keeps the stored roles, and [] clears them.",
+      }),
     environmentId: z
       .string({ error: "environmentId must be an Environment id or null" })
       .min(1, { error: "environmentId must be an Environment id or null" })
@@ -139,8 +196,11 @@ export const CreateAgentInputSchema = z
   })
   .openapi("CreateAgentInput");
 
-export const UpdateAgentInputSchema =
-  CreateAgentInputSchema.partial().openapi("UpdateAgentInput");
+export const UpdateAgentInputSchema = CreateAgentInputSchema.extend({
+  expectedUpdatedAt: DateTimeSchema.optional().openapi({
+    description: "Optimistic concurrency: apply the update only if the Agent's updatedAt still equals this ISO 8601 timestamp (compared at millisecond precision). Otherwise nothing is written and the request fails with 409 agent_conflict. Omitted keeps the unconditional behaviour.",
+  }),
+}).partial().openapi("UpdateAgentInput");
 
 export const AgentListSchema = z
   .object({
@@ -349,7 +409,9 @@ export const SessionSchema = z
     agentId: z.string(),
     status: SessionStatusSchema,
     title: z.string().optional(),
-    agent: AgentSchema,
+    agent: AgentSchema.openapi({
+      description: "The Agent as of the Session's creation. Only a Loop Session's copy keeps the Agent's subagents (as of its trigger); any other Session shows [] there and uses the Agent's current roles each Turn.",
+    }),
     workspaceId: z.string(),
     environment: SessionEnvironmentSchema.nullable().openapi({ description: "Null only for a Session created while its Agent ran without a Sandbox; a Sandbox it needs later runs in its Agent's Environment." }),
     loopId: z.string().optional(),
