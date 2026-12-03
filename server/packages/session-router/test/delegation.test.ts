@@ -1,11 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
 import { randomUUID } from "node:crypto";
 import { createMemoryStores } from "@oma-server/store-memory";
-import { DefaultSandboxManager, DefaultTurnSandboxes, FakeSandboxClient, fakeEnvironments } from "@oma-server/sandbox";
+import { DefaultSandboxManager, DefaultTurnSandboxes, FakeSandboxClient, fakeEnvironments, WORKSPACE_INSTRUCTIONS } from "@oma-server/sandbox";
 import { InProcessEventStreamHub } from "@oma-server/event-log";
 import type { Adapter, AdapterInput, DurableEvent, SessionEvent, TurnJournalPort } from "@open-managed-agents/adapter-core";
 import { journalWriter } from "@open-managed-agents/adapter-mock";
 import { SessionRouter, type SessionRouterDeps } from "../src/session-router.js";
+import { SUBAGENT_BASE_INSTRUCTIONS } from "../src/index.js";
 import { DelegationCoordinator } from "../src/delegation-coordinator.js";
 import type { TurnJournal } from "../src/turn-journal.js";
 import { DelegationLimitReached, PendingEventClaimLostError, presentEvent } from "@oma-server/store";
@@ -785,4 +786,81 @@ describe("Host-owned delegation through the Session Router", () => {
     expect(h.errors).toEqual([]);
   });
 
+});
+
+describe("Child Session prompt isolation (#361)", () => {
+  it("gives a sandboxed Child Session the base then Workspace instructions on create, resume and direct input, never the parent's system or Files", async () => {
+    const inputs: AdapterInput[] = [];
+    let childId = "";
+    const h = await harness({ async run(input) {
+      const write = journalWriter(input);
+      inputs.push(input);
+      if (input.execution?.isChild) { await write(text("child done")); return "finished"; }
+      const id = `call-${inputs.length}`; const call = tool(id); await write(call);
+      const output = await input.subagents!.delegate({ prompt: "child", resume: childId || undefined, runInBackground: false }, { toolUseId: id }) as { childId: string };
+      childId = output.childId; await write(result(id, output));
+      return "finished";
+    } });
+    await h.stores.agentFileStore.upsert("tenant", h.agent.id, "IDENTITY", "PARENT-IDENTITY");
+    await h.stores.agentFileStore.upsert("tenant", h.agent.id, "MEMORY", "PARENT-MEMORY");
+    await h.enqueue(); await h.router.handleNewEvent(h.parent.id, h.agent);
+    // A direct user input to the Child Session after its delegated Turn.
+    await h.stores.pendingEventStore.enqueue(childId, { type: "user.message", data: { content: [{ type: "text", text: "more" }] }, sessionThreadId: "sthr_primary" });
+    const child = (await h.stores.sessionStore.getById(childId))!;
+    await h.makeRouter().handleNewEvent(childId, child.agent);
+    // resume: the parent delegates to the same Child Session again.
+    await h.enqueue("resume"); await h.makeRouter().handleNewEvent(h.parent.id, h.agent);
+
+    // The top-level Session keeps the Agent's system and Files before the Workspace constraints.
+    const parentInputs = inputs.filter((input) => !input.execution?.isChild);
+    expect(parentInputs[0].agent.system).toBe("test");
+    expect(parentInputs[0].agent.appendSystemPrompt).toEqual(["PARENT-IDENTITY", "PARENT-MEMORY", WORKSPACE_INSTRUCTIONS]);
+
+    const childInputs = inputs.filter((input) => input.execution?.isChild);
+    expect(childInputs).toHaveLength(3);
+    for (const input of childInputs) {
+      expect(input.agent.system).toBe("");
+      expect(input.agent.appendSystemPrompt).toEqual([SUBAGENT_BASE_INSTRUCTIONS, WORKSPACE_INSTRUCTIONS]);
+      expect(input.agent.mcpServers).toBeUndefined();
+    }
+    expect(h.errors).toEqual([]);
+  });
+
+  it("gives a taken-over Child Turn the base instructions instead of the parent's system and Files", async () => {
+    const inputs: AdapterInput[] = [];
+    const h = await harness({ async run(input) {
+      inputs.push(input);
+      if (!input.execution?.isChild) throw new Error("The parent's Runner is lost");
+      await journalWriter(input)(text("child answer after takeover"));
+      return "finished";
+    } });
+    await h.stores.agentFileStore.upsert("tenant", h.agent.id, "IDENTITY", "PARENT-IDENTITY");
+    const pending = await h.enqueue();
+    const claim = (await h.stores.pendingEventStore.claim(h.parent.id, "dead-host", 30000))!;
+    const fence = { eventId: pending.id, ownerId: claim.ownerId, generation: claim.generation };
+    const promoted = await h.stores.eventLogStore.append(h.parent.id, { type: pending.type, data: pending.data,
+      sessionThreadId: "sthr_primary", idempotencyKey: `pending:${pending.id}`, pendingFence: fence });
+    const execution = await h.stores.delegationStore.accept({ tenantId: "tenant", callerSessionId: h.parent.id,
+      callerTurnId: `turn_${promoted.seq}_a1`, callerToolUseId: "call", prompt: "child", mode: "sync", parentModel: "test",
+      maxSteps: 30, maxConcurrent: 4, sandboxSessionId: h.parent.id }, fence);
+    // The child's first attempt named the Turn and was lost before it ran the Adapter.
+    const lost = (await h.stores.pendingEventStore.claim(execution.childId, "dead-host", 30000))!;
+    const lostFence = { eventId: execution.pendingEventId, ownerId: lost.ownerId, generation: lost.generation };
+    const input = (await h.stores.pendingEventStore.peek(execution.childId))!;
+    await h.stores.eventLogStore.append(execution.childId, { type: input.type, data: input.data,
+      sessionThreadId: "sthr_primary", idempotencyKey: `pending:${input.id}`, pendingFence: lostFence });
+    await h.stores.delegationStore.startExecution(execution.id, lostFence, "child-turn", {});
+    await h.stores.eventLogStore.append(execution.childId, { type: "agent.context_start",
+      data: { ...event("agent.context_start", { sdk: "pi@0.83.0" }), turnId: "child-turn" }, sessionThreadId: "sthr_primary", pendingFence: lostFence });
+    await h.stores.pendingEventStore.releaseClaim(execution.childId, execution.pendingEventId, lostFence);
+
+    const child = (await h.stores.sessionStore.getById(execution.childId))!;
+    await h.router.handleNewEvent(child.id, child.agent);
+
+    expect(inputs).toHaveLength(1);
+    expect(inputs[0].agent.system).toBe("");
+    expect(inputs[0].agent.appendSystemPrompt).toEqual([SUBAGENT_BASE_INSTRUCTIONS, WORKSPACE_INSTRUCTIONS]);
+    expect(JSON.stringify(inputs[0].agent)).not.toContain("PARENT-");
+    expect(h.errors).toEqual([]);
+  });
 });

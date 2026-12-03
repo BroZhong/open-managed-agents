@@ -63,7 +63,7 @@ configuration recorded by a resumed wait retain precedence. Pi adapts the
 preference to model capabilities.
 
 **Child Session**:
-A durable Session created by a parent's `Agent` tool. It belongs to the same configured Agent and Tenant, retains its creation parent Session/Turn/tool-use identity, and shares the Workspace and **Sandbox Binding** by default. It does not copy the parent conversation. `childId` is the Session ID; `resume` submits a new Delegation Input to that same Child Session.
+A durable Session created by a parent's `Agent` tool. It belongs to the same configured Agent and Tenant, retains its creation parent Session/Turn/tool-use identity, and shares the Workspace and **Sandbox Binding** by default. It does not copy the parent conversation. It never receives its Agent's `system` or **Agent File**s: the Host gives every Child Session the fixed `SUBAGENT_BASE_INSTRUCTIONS` instead — it executes a sub-task delegated by a parent Session, works only on that task, and its final reply is returned to the caller — followed by the Workspace constraints and the equipped **Skills**' descriptions. `childId` is the Session ID; `resume` submits a new Delegation Input to that same Child Session.
 _Avoid_: plugin child, business subtype, temporary agent
 
 **Delegation Input**:
@@ -129,7 +129,7 @@ Runtime replay reads the original native entries; older histories keep their
 existing display records. See ADR-0016.
 
 **Agent File**:
-A named markdown document that shapes an **Agent**'s identity or instructions (e.g. SOUL, IDENTITY, MEMORY, USER). Agent Files belong to one Agent and are isolated per Agent — one Agent can never read another's Files. They are Agent-scoped, not Session-scoped: every Session of an Agent sees the same Files. The Host assembles them into the instructions given to the runtime; the runtime never reads them from a Session's Workspace.
+A named markdown document that shapes an **Agent**'s identity or instructions (e.g. SOUL, IDENTITY, MEMORY, USER). Agent Files belong to one Agent and are isolated per Agent — one Agent can never read another's Files. They are Agent-scoped, not Session-scoped: every top-level Session of an Agent sees the same Files. A **Child Session** receives none of them (ADR-0010 §2). The Host assembles them into the instructions given to the runtime; the runtime never reads them from a Session's Workspace.
 _Avoid_: prompt file, persona file, SOUL (as a category name)
 
 **Skill**:

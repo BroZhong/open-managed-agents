@@ -4,3 +4,4 @@ export type {
   PendingRecoverySummary,
   SessionRouterDeps,
 } from "./session-router.js";
+export { childInstructions, SUBAGENT_BASE_INSTRUCTIONS } from "./subagent-instructions.js";

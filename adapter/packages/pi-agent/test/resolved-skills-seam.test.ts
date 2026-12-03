@@ -187,6 +187,26 @@ describe("Pi adapter resolved Skill descriptor seam", () => {
       .toMatchObject({ id: "claude-sonnet-4-5", provider: "anthropic" });
   });
 
+  it("appends <available_skills> last for a Child Session, after its Workspace constraints", async () => {
+    // The Host gives a Child Session no Agent system or Files: the fixed
+    // sub-task instructions come first, then the Workspace constraints, and
+    // the equipped Skills' descriptions close the prompt.
+    const child = input(true);
+    child.execution = { isChild: true };
+    child.agent.system = "";
+    child.agent.appendSystemPrompt = ["SUBAGENT-BASE", "WORKSPACE"];
+    const events = await runWithJournal(new PiAgentAdapter(), child);
+
+    expect(events.some((event) => event.type === "session.error")).toBe(false);
+    expect(sdkSeam.resourceLoaderOptions[0].appendSystemPrompt).toEqual([
+      "SUBAGENT-BASE",
+      "WORKSPACE",
+      expect.stringContaining("<available_skills>"),
+    ]);
+    expect(String((sdkSeam.resourceLoaderOptions[0].appendSystemPrompt as string[])[2]))
+      .toContain("/skills/skill_abc/SKILL.md");
+  });
+
   it("preserves native skillPaths without a managed ToolExecutor", async () => {
     const nativeInput = input(false);
     nativeInput.agent.skillDescriptors = [];
