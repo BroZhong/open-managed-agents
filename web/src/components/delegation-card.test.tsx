@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from "vitest";
 import { useState } from "react";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { DelegationCard } from "@/components/delegation-card";
@@ -149,4 +149,83 @@ it("shows a queued instruction that was never applied without claiming delivery"
   expect(screen.getByText("steer · not_applied")).toBeTruthy();
   expect(screen.getByText("Check the appendix too")).toBeTruthy();
   expect(screen.getByText("The execution ended before this instruction could be applied.")).toBeTruthy();
+});
+
+it("shows the role and actual model on the delegation card, and nothing invented for a historical call", async () => {
+  vi.stubGlobal("fetch", vi.fn(async (raw: string) => {
+    const legacy = new URL(raw).searchParams.get("tool_use_id") === "call-legacy";
+    return json({ data: [legacy ? execution : { ...execution, subagentType: "reviewer", subagent: { name: "reviewer" }, effectiveConfig: { model: "bigmodel/glm-5.3", modelSource: "subagent" } }], has_more: false });
+  }));
+  mount(<>
+    <DelegationCard onOpenExecution={() => {}} sessionId="parent" message={{ id: "1", role: "tool_use", text: "", name: "Agent", toolUseId: "call-1", turnId: "parent-turn" }} />
+    <DelegationCard onOpenExecution={() => {}} sessionId="parent" message={{ id: "2", role: "tool_use", text: "", name: "Agent", toolUseId: "call-legacy", turnId: "parent-turn" }} />
+  </>);
+  expect(await screen.findByText("Role reviewer · bigmodel/glm-5.3")).toBeTruthy();
+  await waitFor(() => expect(screen.getAllByTitle("Open child Session")).toHaveLength(2));
+  expect(screen.getAllByText(/^Role /)).toHaveLength(1);
+});
+
+it("summarises the frozen role, the effective model and thinking with human-readable sources", () => {
+  mount(<ExecutionSummary execution={{
+    ...execution,
+    thinking: "low",
+    subagentType: "reviewer",
+    subagent: { name: "reviewer", model: "bigmodel/glm-5.3", thinking: "high", system: "Review strictly.\nList every gap." },
+    effectiveConfig: { model: "bigmodel/glm-5.3", modelSource: "subagent", thinking: "high", thinkingSource: "subagent", maxSteps: 500 },
+  }} />);
+  const config = screen.getByRole("region", { name: "Execution configuration" });
+  expect(within(config).getByText("reviewer")).toBeTruthy();
+  expect(within(config).getByText("Pinned model bigmodel/glm-5.3 · thinking 高 · role instructions")).toBeTruthy();
+  expect(within(config).getByText("bigmodel/glm-5.3")).toBeTruthy();
+  expect(within(config).getAllByText("Role configuration")).toHaveLength(2);
+  expect(within(config).getByText("高")).toBeTruthy();
+  // The overridden tool parameter is named as such, never as the effective value.
+  expect(within(config).getByText("The caller requested 低; the role configuration replaced it.")).toBeTruthy();
+  const snapshot = within(config).getByText("Role instructions snapshot");
+  expect(snapshot.closest("details")?.open).toBe(false);
+  fireEvent.click(snapshot);
+  expect(within(config).getByText(/Review strictly\.\s+List every gap\./)).toBeTruthy();
+  expect(config.textContent).not.toMatch(/"subagent"|model_default|modelSource|thinkingSource/);
+});
+
+it.each([
+  [{ modelSource: "parent", thinkingSource: "override" }, ["Inherited from parent session", "Set by caller"]],
+  [{ modelSource: "agent", thinkingSource: "agent" }, ["Agent default", "Agent default"]],
+  [{ modelSource: "override", thinkingSource: "model_default" }, ["Set by caller", "Model default"]],
+  [{ modelSource: "parent", thinkingSource: "model-default" }, ["Inherited from parent session", "Model default"]],
+  [{ modelSource: "brand_new", thinkingSource: "brand_new" }, ["Unknown source", "Unknown source"]],
+])("maps %o to human-readable source labels", (sources, labels) => {
+  mount(<ExecutionSummary execution={{ ...execution, effectiveConfig: { model: "m/one", thinking: "medium", ...sources } }} />);
+  const config = screen.getByRole("region", { name: "Execution configuration" });
+  expect(within(config).getAllByText(/^(Inherited from parent session|Set by caller|Agent default|Model default|Unknown source|Role configuration)$/).map((node) => node.textContent)).toEqual(labels);
+  expect(config.textContent).not.toMatch(/parent"|override|model_default|model-default|brand_new|\bagent\b/);
+});
+
+it("renders a historical execution without a role, sources or snapshot, and a general-purpose child without inventing one", () => {
+  mount(<ExecutionSummary execution={{ ...execution, model: "openai-codex/gpt-5.5", thinking: "low" }} />);
+  const config = screen.getByRole("region", { name: "Execution configuration" });
+  expect(within(config).getByText("openai-codex/gpt-5.5")).toBeTruthy();
+  expect(within(config).getByText("Requested thinking")).toBeTruthy();
+  expect(within(config).getByText("低")).toBeTruthy();
+  expect(within(config).queryByText(/Role configuration|Inherited|Set by caller|Agent default|Model default|Unknown source/)).toBeNull();
+  expect(within(config).queryByText("Role instructions snapshot")).toBeNull();
+  expect(within(config).queryByText("Role")).toBeNull();
+  cleanup();
+
+  mount(<ExecutionSummary execution={execution} />);
+  expect(screen.queryByRole("region", { name: "Execution configuration" })).toBeNull();
+  cleanup();
+
+  // A role name without its snapshot says so rather than reading the Agent's current roles.
+  mount(<ExecutionSummary execution={{ ...execution, subagentType: "reviewer", effectiveConfig: { model: "m/one", modelSource: "parent" } }} />);
+  const partial = screen.getByRole("region", { name: "Execution configuration" });
+  expect(within(partial).getByText("reviewer")).toBeTruthy();
+  expect(within(partial).getByText("The frozen role configuration is not available for this record.")).toBeTruthy();
+});
+
+it("states that a role had no instructions when its snapshot holds none", () => {
+  mount(<ExecutionSummary execution={{ ...execution, subagentType: "planner", subagent: { name: "planner" }, effectiveConfig: { model: "m/one", modelSource: "parent" } }} />);
+  const config = screen.getByRole("region", { name: "Execution configuration" });
+  expect(within(config).getByText("Inherits parent model · thinking not overridden · no role instructions")).toBeTruthy();
+  expect(within(config).queryByText("Role instructions snapshot")).toBeNull();
 });

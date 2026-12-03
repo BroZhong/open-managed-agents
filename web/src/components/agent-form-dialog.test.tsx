@@ -96,6 +96,30 @@ it("sends sandbox.enabled only when editing: an Agent's image and variables are 
   expect(JSON.parse(String(init.body)).sandbox).toEqual({ enabled: true });
 });
 
+it("edits the basic information without sending subagents, so configured roles are never cleared or overwritten", async () => {
+  const agent: Agent = {
+    id: "agent_roles", tenantId: "t", name: "Roles", model: "openai-codex/gpt-5.5", system: "s", runtime: "pi-agent",
+    subagents: [{ name: "reviewer", description: "Reviews a plan", model: "bigmodel/glm-5.3", thinking: "high", system: "Be terse" }],
+    createdAt: "", updatedAt: "2026-07-12T00:00:00.000Z",
+  };
+  const fetchMock = vi.fn(async () => Response.json(agent));
+  vi.stubGlobal("fetch", fetchMock);
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity }, mutations: { retry: false } } });
+  queryClient.setQueryData(["model-thinking-options", agent.model], { ...basicOptions, model: agent.model });
+  queryClient.setQueryData(["model-providers"], []);
+  queryClient.setQueryData(["environments"], []);
+  render(<QueryClientProvider client={queryClient}><AgentFormDialog open onOpenChange={() => {}} agent={agent} /></QueryClientProvider>);
+  expect(screen.queryByText("reviewer")).toBeNull();
+  fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Renamed" } });
+  fireEvent.change(screen.getByLabelText("System Prompt"), { target: { value: "New system" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+  await waitFor(() => expect(fetchMock).toHaveBeenCalledOnce());
+  const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+  const body = JSON.parse(String(init.body));
+  expect(body).toMatchObject({ name: "Renamed", system: "New system" });
+  expect(body).not.toHaveProperty("subagents");
+});
+
 it.each(PI_MODELS.map((choice) => choice.value))("creates an Agent with %s and the default sandbox", async (model) => {
   const fetchMock = vi.fn(async () => ({
     ok: true,
