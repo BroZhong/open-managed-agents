@@ -1,12 +1,26 @@
 import { thinkingLabels, thinkingChoiceLabel, hasUnconfirmedThinkingLevels, type ThinkingLevel, type ThinkingOptions } from "@/lib/hooks/use-thinking-options";
 
-export function AgentThinkingPicker({ value, onChange, options, loading, error, onRetry }: {
+/**
+ * What an unset value means where the picker is used. An Agent's unset level
+ * resolves automatically; a subagent role's unset level is no override at all.
+ */
+export interface ThinkingUnsetCopy {
+  /** Current-value label while nothing is set. */
+  label: string;
+  /** Accessible name and text of the button that clears the value. */
+  reset: string;
+  /** Explanation under the slider. */
+  hint: string;
+}
+
+export function AgentThinkingPicker({ value, onChange, options, loading, error, onRetry, unset }: {
   value?: ThinkingLevel;
   onChange: (value?: ThinkingLevel) => void;
   options?: ThinkingOptions;
   loading: boolean;
   error?: string;
   onRetry: () => void;
+  unset?: ThinkingUnsetCopy;
 }) {
   const choices = options?.choices ?? [];
   const effective = value == null ? options?.defaultLevel : options?.resolvedLevels[value];
@@ -16,7 +30,7 @@ export function AgentThinkingPicker({ value, onChange, options, loading, error, 
   const providerControlled = options?.control === "provider";
   const unsupported = choices.length === 1 && choices[0].value === "off";
   const label = providerControlled ? "由接入服务决定" : unsupported ? "不支持思考" : !options ? loading ? "加载中" : "暂不可用" :
-    value == null ? unconfirmed ? `自动 · 默认${effectiveLabel}` : `自动 · 模型最高 · ${effectiveLabel}` : value !== effective ? `${thinkingLabels[value]} → ${unconfirmed ? "请求" : ""}${effectiveLabel}` : effectiveLabel;
+    value == null ? unset ? unset.label : unconfirmed ? `自动 · 默认${effectiveLabel}` : `自动 · 模型最高 · ${effectiveLabel}` : value !== effective ? `${thinkingLabels[value]} → ${unconfirmed ? "请求" : ""}${effectiveLabel}` : effectiveLabel;
   const progress = choices.length > 1 ? index / (choices.length - 1) * 100 : 0;
 
   return <div className="space-y-2 rounded-xl border border-neutral-200 bg-neutral-50/70 px-4 py-3">
@@ -40,7 +54,7 @@ export function AgentThinkingPicker({ value, onChange, options, loading, error, 
       {loading ? "正在读取模型档位…" : <><span>{error}</span>{" "}<button type="button" className="underline" onClick={onRetry}>档位读取失败，重试</button></>}
     </p> : null}
     <button type="button" onClick={() => onChange(undefined)} disabled={providerControlled || value == null}
-      className="text-xs text-neutral-500 underline disabled:opacity-50" aria-label="重置思考强度">恢复自动</button>
-    <p className="text-xs leading-5 text-neutral-500">{providerControlled ? "已保存的等级偏好保留，恢复应用控制后生效。" : unconfirmed ? "基础档位，接入服务支持情况未确认。" : "下个 Turn 生效；自动使用模型支持的最高等级。"}</p>
+      className="text-xs text-neutral-500 underline disabled:opacity-50" aria-label={unset?.reset ?? "重置思考强度"}>{unset?.reset ?? "恢复自动"}</button>
+    <p className="text-xs leading-5 text-neutral-500">{providerControlled ? "已保存的等级偏好保留，恢复应用控制后生效。" : unconfirmed ? "基础档位，接入服务支持情况未确认。" : unset ? unset.hint : "下个 Turn 生效；自动使用模型支持的最高等级。"}</p>
   </div>;
 }

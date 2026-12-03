@@ -1,5 +1,6 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { apiFetch } from "@/lib/api";
+import type { AgentSubagent, ThinkingLevel } from "@/lib/types";
 
 export interface ManagedMcpServerRef {
   catalogId: string;
@@ -18,8 +19,13 @@ export interface Agent {
    */
   description?: string;
   model: string;
-  thinking?: "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | null;
+  thinking?: ThinkingLevel | null;
   system: string;
+  /**
+   * Named roles this Agent can delegate to (#362). Always present in an API
+   * response, possibly empty; a request that omits it keeps the stored roles.
+   */
+  subagents?: AgentSubagent[];
   runtime: string;
   /** Equipped Agent Skill fork ids (private copies of Library Skills). */
   skills?: string[];
@@ -45,6 +51,14 @@ export interface AgentMutationBody {
   sandbox?: Agent["sandbox"];
   /** An Environment that serves an image to bind; none binds video-production. */
   environmentId?: string;
+  /** Omitted from a partial update (e.g. the basic-information form) keeps the stored roles. */
+  subagents?: AgentSubagent[];
+}
+
+/** A partial update; fields it omits keep their stored value. */
+export interface AgentUpdateBody extends Partial<AgentMutationBody> {
+  /** Optimistic concurrency: the update is refused (409 `agent_conflict`) if the Agent changed since then. */
+  expectedUpdatedAt?: string;
 }
 
 interface AgentsResponse {
@@ -86,7 +100,7 @@ export function useCreateAgent() {
 export function useUpdateAgent() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: ({ id, ...body }: { id: string } & Partial<AgentMutationBody>) =>
+    mutationFn: ({ id, ...body }: { id: string } & AgentUpdateBody) =>
       apiFetch<Agent>(`/v1/agents/${id}`, {
         method: "POST",
         body: JSON.stringify(body),

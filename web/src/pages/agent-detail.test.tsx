@@ -144,3 +144,50 @@ it("loads Sessions beyond the first 50 from the Agent detail page", async () => 
     { agent_id: agent.id, exclude_loop: "true", limit: "50", cursor: "session_50" },
   ]);
 });
+
+it("shows the Subagents section beside the other Agent sections and follows a fork to its copied roles", async () => {
+  const source: Agent = {
+    id: "agent_source",
+    tenantId: "tenant_1",
+    name: "Source Agent",
+    model: "openai-codex/gpt-5.5",
+    system: "Help",
+    runtime: "pi-agent",
+    subagents: [{ name: "reviewer", description: "Reviews a plan", thinking: "high" }],
+    createdAt: "2026-07-12T00:00:00.000Z",
+    updatedAt: "2026-07-12T00:00:00.000Z",
+  };
+  const fork: Agent = { ...source, id: "agent_fork", name: "Source Agent (fork)", subagents: [{ name: "reviewer", description: "Reviews a plan", thinking: "high" }] };
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+  queryClient.setQueryData(["agents", source.id], source);
+  queryClient.setQueryData(["mcp-catalog"], []);
+  for (const agent of [source, fork]) {
+    queryClient.setQueryData(["sessions", "byAgent", agent.id], { pages: [{ data: [], has_more: false }], pageParams: [undefined] });
+    queryClient.setQueryData(["agent-skills", agent.id], []);
+  }
+  vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input).endsWith("/v1/agents/agent_source/fork") && init?.method === "POST") return Promise.resolve(Response.json(fork));
+    return new Promise<Response>(() => undefined);
+  }));
+
+  render(
+    <QueryClientProvider client={queryClient}>
+      <MemoryRouter initialEntries={[`/agents/${source.id}`]}>
+        <Routes>
+          <Route path="/agents/:id" element={<AgentDetailPage />} />
+        </Routes>
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+
+  const headings = screen.getAllByRole("heading").map((heading) => heading.textContent);
+  expect(headings).toEqual(expect.arrayContaining(["Customize", "Skills", "Managed MCP", "Subagents"]));
+  expect(headings.indexOf("Subagents")).toBeGreaterThan(headings.indexOf("Managed MCP"));
+  expect(screen.getByRole("article", { name: "reviewer" })).toBeTruthy();
+
+  fireEvent.click(screen.getByRole("button", { name: "Fork" }));
+  fireEvent.click(screen.getByRole("button", { name: "Fork Agent" }));
+  await screen.findByRole("heading", { name: "Source Agent (fork)", level: 1 });
+  expect(screen.getByRole("article", { name: "reviewer" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Save subagents" })).toHaveProperty("disabled", true);
+});

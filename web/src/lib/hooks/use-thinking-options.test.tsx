@@ -3,7 +3,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { renderHook, waitFor, cleanup, act } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactNode } from "react";
-import { useThinkingOptions, useModelThinkingOptions, type ThinkingOptions } from "./use-thinking-options";
+import { useThinkingOptions, useModelThinkingOptions, thinkingLevelLabel, type ThinkingOptions } from "./use-thinking-options";
 import { useSaveProvider } from "./use-model-providers";
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 const options = (model: string): ThinkingOptions => ({ model, choices: [{ value: "off", label: "off" }], resolvedLevels: { off: "off", minimal: "off", low: "off", medium: "off", high: "off", xhigh: "off", max: "off" }, defaultLevel: "off" });
@@ -60,4 +60,9 @@ it("refreshes Agent and Session capability displays after provider configuration
   });
   await waitFor(() => expect(result.current.agent.data?.defaultLevel).toBe("high"));
   await waitFor(() => expect(result.current.session.data?.defaultLevel).toBe("high"));
+});
+
+it("labels a recorded thinking level and passes an unknown one through", () => {
+  expect(thinkingLevelLabel("high")).toBe("高");
+  expect(thinkingLevelLabel("future-level")).toBe("future-level");
 });

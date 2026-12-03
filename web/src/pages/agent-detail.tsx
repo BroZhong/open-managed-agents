@@ -10,6 +10,7 @@ import { AgentFormDialog } from "@/components/agent-form-dialog";
 import { CreateSessionDialog } from "@/components/create-session-dialog";
 import { AgentFilesEditor } from "@/components/agent-files-editor";
 import { AgentMcpEditor } from "@/components/agent-mcp-editor";
+import { AgentSubagentsSection } from "@/components/agent-subagents-section";
 import { ForkAgentDialog } from "@/components/fork-agent-dialog";
 import { EquipPicker } from "@/components/equip-picker";
 import { StatusBadge } from "@/components/status-badge";
@@ -180,6 +181,11 @@ export default function AgentDetailPage() {
 
           <section>
             <AgentMcpEditor key={agent.id} agent={agent} />
+          </section>
+
+          {/* Named delegation roles, each edited in its own dialog (#363) */}
+          <section>
+            <AgentSubagentsSection key={agent.id} agent={agent} />
           </section>
 
           {/* Sessions nested under this Agent (Slice 5) */}

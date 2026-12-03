@@ -1,8 +1,12 @@
 import { useQuery } from "@tanstack/react-query";
 import { apiFetch } from "@/lib/api";
-import type { Agent } from "./use-agents";
-export type ThinkingLevel = NonNullable<Agent["thinking"]>;
+import type { ThinkingLevel } from "@/lib/types";
+export type { ThinkingLevel };
 export const thinkingLabels: Record<ThinkingLevel, string> = { off: "关闭", minimal: "极低", low: "低", medium: "中", high: "高", xhigh: "很高", max: "最大" };
+/** A recorded level's display label; a level this console does not know is shown as recorded. */
+export function thinkingLevelLabel(level: string): string {
+  return thinkingLabels[level as ThinkingLevel] ?? level;
+}
 export interface ThinkingOptions {
   model: string;
   choices: { value: ThinkingLevel; label: ThinkingLevel }[];

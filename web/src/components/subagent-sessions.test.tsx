@@ -50,3 +50,19 @@ it("distinguishes loading and failed requests from an empty list and supports re
   await screen.findByText("No SubAgent Sessions yet.");
   await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
 });
+
+it("names each child's role and actual model, and leaves both out for a historical record", async () => {
+  vi.stubGlobal("fetch", vi.fn(async () => json({ data: [
+    { ...execution("e1", "child-a", "Review the plan"), subagentType: "reviewer", subagent: { name: "reviewer", model: "bigmodel/glm-5.3" }, effectiveConfig: { model: "bigmodel/glm-5.3", modelSource: "subagent" } },
+    { ...execution("e2", "child-b", "Plan the work"), subagent: { name: "planner" }, effectiveConfig: { model: "openai-codex/gpt-5.6-sol", modelSource: "parent" } },
+    execution("e3", "child-c", "Legacy task"),
+  ], has_more: false })));
+  setup();
+  const [reviewer, planner, legacy] = await screen.findAllByRole("listitem");
+  expect(reviewer.textContent).toContain("reviewer");
+  expect(reviewer.textContent).toContain("bigmodel/glm-5.3");
+  expect(planner.textContent).toContain("planner");
+  expect(planner.textContent).toContain("openai-codex/gpt-5.6-sol");
+  expect(legacy.textContent).not.toMatch(/role|model/i);
+  for (const item of [reviewer, planner, legacy]) expect(item.textContent).not.toMatch(/subagent|parent/);
+});

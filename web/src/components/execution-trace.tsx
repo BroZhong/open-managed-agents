@@ -6,7 +6,68 @@ import { processEventsToMessages } from "@/lib/conversation-projection";
 import { tokenUsageFromResponse } from "@/lib/token-usage";
 import { TokenUsageMetrics } from "@/components/token-usage-metrics";
 import { ToolCard } from "@/components/tool-card";
-import type { DelegationExecution } from "@/lib/delegations";
+import { delegationModelLabel, delegationRoleName, delegationThinkingLabel, type DelegationExecution } from "@/lib/delegations";
+import { thinkingLevelLabel } from "@/lib/hooks/use-thinking-options";
+import type { SubagentSnapshot } from "@/lib/types";
+
+/** One line describing the role configuration frozen onto the Child Session. */
+function snapshotSummary(snapshot: SubagentSnapshot): string {
+  return [
+    snapshot.model ? `Pinned model ${snapshot.model}` : "Inherits parent model",
+    snapshot.thinking ? `thinking ${thinkingLevelLabel(snapshot.thinking)}` : "thinking not overridden",
+    snapshot.system ? "role instructions" : "no role instructions",
+  ].join(" · ");
+}
+
+/**
+ * The role, model and thinking this execution actually ran with. Everything
+ * shown comes from the delegation record — the frozen snapshot, never the
+ * Agent's current roles — and a field the record lacks is left out rather
+ * than guessed.
+ */
+function ExecutionConfiguration({ execution }: { execution: DelegationExecution }) {
+  const role = delegationRoleName(execution);
+  const snapshot = execution.subagent;
+  const model = delegationModelLabel(execution);
+  const thinking = delegationThinkingLabel(execution);
+  if (!role && !model.value && !thinking.value && !thinking.requested) return null;
+  return <section aria-label="Execution configuration" className="space-y-2 rounded-lg border border-[var(--color-border)] p-3 text-xs">
+    <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1.5">
+      {role && <>
+        <dt className="text-[var(--color-fg-subtle)]">Role</dt>
+        <dd className="min-w-0 space-y-0.5">
+          <span className="font-mono font-semibold">{role}</span>
+          <p className="text-[var(--color-fg-muted)]">{snapshot ? snapshotSummary(snapshot) : "The frozen role configuration is not available for this record."}</p>
+        </dd>
+      </>}
+      {model.value && <>
+        <dt className="text-[var(--color-fg-subtle)]">Model</dt>
+        <dd className="flex min-w-0 flex-wrap items-center gap-2">
+          <span className="break-all">{model.value}</span>
+          {model.source && <span className="rounded-full bg-[var(--color-bg-muted)] px-2 py-0.5 text-[var(--color-fg-muted)]">{model.source}</span>}
+        </dd>
+      </>}
+      {thinking.value && <>
+        <dt className="text-[var(--color-fg-subtle)]">Thinking</dt>
+        <dd className="flex flex-wrap items-center gap-2">
+          <span>{thinkingLevelLabel(thinking.value)}</span>
+          {thinking.source && <span className="rounded-full bg-[var(--color-bg-muted)] px-2 py-0.5 text-[var(--color-fg-muted)]">{thinking.source}</span>}
+        </dd>
+      </>}
+      {thinking.requested && <>
+        <dt className="text-[var(--color-fg-subtle)]">Requested thinking</dt>
+        <dd>{thinkingLevelLabel(thinking.requested)}</dd>
+      </>}
+    </dl>
+    {thinking.replacedRequest && <p className="text-[var(--color-fg-muted)]">
+      {`The caller requested ${thinkingLevelLabel(thinking.replacedRequest)}; the role configuration replaced it.`}
+    </p>}
+    {snapshot?.system && <details>
+      <summary className="cursor-pointer">Role instructions snapshot</summary>
+      <pre className="mt-2 max-h-80 overflow-auto whitespace-pre-wrap break-words rounded-md bg-[var(--color-bg-muted)] p-2">{snapshot.system}</pre>
+    </details>}
+  </section>;
+}
 
 export function ExecutionSummary({ execution }: { execution: DelegationExecution }) {
   return <div className="space-y-2 text-sm">
@@ -25,7 +86,7 @@ export function ExecutionSummary({ execution }: { execution: DelegationExecution
         {command.status === "not_applied" && <p>The execution ended before this instruction could be applied.</p>}
       </div>)}
     </section>}
-    {execution.effectiveConfig && <details><summary>Effective model configuration</summary><pre className="whitespace-pre-wrap">{JSON.stringify(execution.effectiveConfig, null, 2)}</pre></details>}
+    <ExecutionConfiguration execution={execution} />
   </div>;
 }
 
