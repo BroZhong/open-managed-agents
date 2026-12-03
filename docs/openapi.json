@@ -742,6 +742,13 @@
           "sandbox": {
             "$ref": "#/components/schemas/AgentSandboxConfig"
           },
+          "subagents": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AgentSubagent"
+            },
+            "description": "The Agent's named roles; always present, [] when it has none."
+          },
           "environmentId": {
             "type": "string",
             "example": "env_video_production",
@@ -767,6 +774,7 @@
           "model",
           "system",
           "runtime",
+          "subagents",
           "createdAt",
           "updatedAt"
         ]
@@ -832,6 +840,46 @@
         ],
         "description": "Whether the Agent's Turns run in a Sandbox. What the Sandbox runs is the Agent's Environment (environmentId): sandbox.image and sandbox.env were removed and are refused with 400 sandbox_image_removed / sandbox_env_removed."
       },
+      "AgentSubagent": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "example": "researcher",
+            "description": "The role's identifier, used as the Agent tool's subagent_type."
+          },
+          "description": {
+            "type": "string",
+            "description": "What the role is for; shown to the main Session when it discovers roles."
+          },
+          "model": {
+            "type": "string",
+            "description": "The role's fixed model; absent inherits the calling parent Turn's model."
+          },
+          "thinking": {
+            "type": "string",
+            "enum": [
+              "off",
+              "minimal",
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ],
+            "description": "The role's fixed thinking level; absent applies no role override."
+          },
+          "system": {
+            "type": "string",
+            "description": "The role's own system instructions; the parent Agent's instructions are never joined with it."
+          }
+        },
+        "required": [
+          "name",
+          "description"
+        ],
+        "description": "A named role configured on an Agent. Unset optional fields are omitted; the array is always present, empty when the Agent has no roles."
+      },
       "CreateAgentInput": {
         "type": "object",
         "properties": {
@@ -892,6 +940,14 @@
           "sandbox": {
             "$ref": "#/components/schemas/AgentSandboxConfig"
           },
+          "subagents": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AgentSubagentInput"
+            },
+            "maxItems": 32,
+            "description": "The Agent's named roles, at most 32. Creating without them makes an Agent with none; an update that omits them keeps the stored roles, and [] clears them."
+          },
           "environmentId": {
             "type": [
               "string",
@@ -907,6 +963,63 @@
           "system",
           "runtime"
         ]
+      },
+      "AgentSubagentInput": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+            "example": "researcher",
+            "description": "Unique within the Agent; `general-purpose` is reserved for the built-in role."
+          },
+          "description": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 300,
+            "description": "Trimmed, non-empty; all roles' descriptions may total at most 8000 characters."
+          },
+          "model": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "minLength": 1,
+            "maxLength": 500,
+            "description": "A built-in catalog or tenant Model Provider model. null/omitted inherits the calling parent Turn's model."
+          },
+          "thinking": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "off",
+              "minimal",
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max",
+              null
+            ],
+            "description": "The role's thinking level; only the enum is checked when saving (no Runner call). null/omitted applies no role override."
+          },
+          "system": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 50000,
+            "description": "The role's own system instructions. null/omitted/whitespace-only means none."
+          }
+        },
+        "required": [
+          "name",
+          "description"
+        ],
+        "additionalProperties": false,
+        "description": "A named role. Unknown fields are refused (400)."
       },
       "AgentList": {
         "type": "object",
@@ -989,6 +1102,14 @@
           "sandbox": {
             "$ref": "#/components/schemas/AgentSandboxConfig"
           },
+          "subagents": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AgentSubagentInput"
+            },
+            "maxItems": 32,
+            "description": "The Agent's named roles, at most 32. Creating without them makes an Agent with none; an update that omits them keeps the stored roles, and [] clears them."
+          },
           "environmentId": {
             "type": [
               "string",
@@ -996,6 +1117,12 @@
             ],
             "minLength": 1,
             "description": "Bind an Environment that serves an image, whatever a rebuild in progress or a failed one (404 environment_not_found when the Tenant cannot see it, 409 environment_not_ready when it has never built successfully). A Sandboxed Agent that names none, at creation or when it has none, is bound to the built-in env_video_production under the same rule; null unbinds an Agent without a Sandbox and is refused for a Sandboxed one (400 environment_required). Existing Sessions keep the Environment they were created in."
+          },
+          "expectedUpdatedAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Optimistic concurrency: apply the update only if the Agent's updatedAt still equals this ISO 8601 timestamp (compared at millisecond precision). Otherwise nothing is written and the request fails with 409 agent_conflict. Omitted keeps the unconditional behaviour.",
+            "example": "2026-07-14T00:00:00.000Z"
           }
         }
       },
@@ -1170,7 +1297,14 @@
             "type": "string"
           },
           "agent": {
-            "$ref": "#/components/schemas/Agent"
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/Agent"
+              },
+              {
+                "description": "The Agent as of the Session's creation. Only a Loop Session's copy keeps the Agent's subagents (as of its trigger); any other Session shows [] there and uses the Agent's current roles each Turn."
+              }
+            ]
           },
           "workspaceId": {
             "type": "string"
@@ -5998,7 +6132,7 @@
             }
           },
           "409": {
-            "description": "The Environment, or the default video-production, has never built successfully (environment_not_ready)",
+            "description": "expectedUpdatedAt is not the Agent's current updatedAt, so nothing was written (agent_conflict), or the Environment, or the default video-production, has never built successfully (environment_not_ready)",
             "content": {
               "application/json": {
                 "schema": {

@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeAll, afterAll, beforeEach } from "vitest";
+import { AgentConflictError } from "../src/errors.js";
 import { PgAgentStore } from "../src/postgres/agent-store.js";
 import { createPgTestHarness, type PgTestHarness } from "./pg-harness.js";
 
@@ -28,6 +29,59 @@ describe("PgAgentStore", () => {
     await store.update(agent.id, { thinking: null });
     expect((await reader.getById(agent.id))?.thinking).toBeUndefined();
     expect((await reader.getById(agent.id))?.model).toBe("test");
+  });
+
+  it("persists named subagent roles, keeps them on unrelated edits and clears them with an empty array (#362)", async () => {
+    const roles = [
+      { name: "researcher", description: "Finds sources", model: "provider/research", thinking: "high" as const, system: "Cite every claim." },
+      { name: "writer", description: "Drafts prose" },
+    ];
+    const agent = await store.create({ tenantId: "t", name: "A", model: "m", system: "s", runtime: "pi-agent", subagents: roles });
+    const reader = new PgAgentStore(harness.pool);
+    expect((await reader.getById(agent.id))?.subagents).toEqual([
+      { name: "researcher", description: "Finds sources", model: "provider/research", thinking: "high", system: "Cite every claim." },
+      { name: "writer", description: "Drafts prose" },
+    ]);
+    await store.update(agent.id, { name: "B" });
+    expect((await reader.getById(agent.id))?.subagents).toEqual(roles);
+    await store.update(agent.id, { subagents: [] });
+    expect((await reader.getById(agent.id))?.subagents).toEqual([]);
+    // An Agent created without roles has none.
+    const plain = await store.create({ tenantId: "t", name: "C", model: "m", system: "s", runtime: "pi-agent" });
+    expect((await reader.getById(plain.id))?.subagents).toBeUndefined();
+  });
+
+  it("applies a matching expectedUpdatedAt and refuses a stale one atomically (#362)", async () => {
+    const agent = await store.create({ tenantId: "t", name: "A", model: "m", system: "s", runtime: "pi-agent" });
+    // A known version with sub-millisecond digits: the comparison is at
+    // millisecond precision, so a client that saw .123 still matches.
+    await harness.pool.query(`UPDATE agents SET updated_at = $2 WHERE id = $1`, [agent.id, "2026-07-14T00:00:00.123500Z"]);
+    const stale = new Date("2026-07-14T00:00:00.123Z");
+    const first = await store.update(agent.id, { name: "B" }, { expectedUpdatedAt: stale });
+    expect(first?.name).toBe("B");
+
+    const winner = await store.update(agent.id, { name: "C" });
+    expect(winner?.name).toBe("C");
+
+    const lost = store.update(agent.id, { name: "D", subagents: [{ name: "x", description: "y" }] }, { expectedUpdatedAt: stale });
+    await expect(lost).rejects.toBeInstanceOf(AgentConflictError);
+    await expect(lost).rejects.toMatchObject({ code: "agent_conflict", agentId: agent.id, expectedUpdatedAt: stale });
+    // The stale edit wrote nothing at all, and reports the version it found.
+    await expect(lost).rejects.toMatchObject({ actualUpdatedAt: winner!.updatedAt });
+    const current = await store.getById(agent.id);
+    expect(current?.name).toBe("C");
+    expect(current?.subagents).toBeUndefined();
+
+    // The version moves on every write, even when the Host clock is behind it.
+    await harness.pool.query(`UPDATE agents SET updated_at = $2 WHERE id = $1`, [agent.id, "2999-01-01T00:00:00.000Z"]);
+    const ahead = new Date("2999-01-01T00:00:00.000Z");
+    const bumped = await store.update(agent.id, { name: "C2" }, { expectedUpdatedAt: ahead });
+    expect(bumped?.updatedAt.getTime()).toBeGreaterThan(ahead.getTime());
+    await expect(store.update(agent.id, { name: "C3" }, { expectedUpdatedAt: ahead })).rejects.toBeInstanceOf(AgentConflictError);
+
+    // No expectedUpdatedAt keeps the unconditional behaviour; a missing Agent is not a conflict.
+    expect((await store.update(agent.id, { name: "E" }))?.name).toBe("E");
+    expect(await store.update("agent_missing", { name: "F" }, { expectedUpdatedAt: new Date() })).toBeNull();
   });
 
   it("binds, keeps, clears and reports the Agent's Environment per Tenant (ADR-0024)", async () => {

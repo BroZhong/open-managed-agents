@@ -142,6 +142,26 @@ describe("PgLoopStore", () => {
     expect(unbound.session.environmentId).toBeUndefined();
   });
 
+  it("keeps the Agent's thinking and subagent roles in the Loop Session snapshot (#362, ADR-0007)", async () => {
+    const start = new Date("2026-07-14T00:00:00.000Z");
+    const roles = [{ name: "researcher", description: "Finds sources", thinking: "high" as const, system: "Cite every claim." }];
+    const agent = await agents.create({
+      tenantId: "tenant_1", name: "Analyst", model: "m", system: "s", runtime: "pi-agent",
+      thinking: "medium", subagents: roles,
+    });
+    await loops.create({
+      tenantId: "tenant_1", agentId: agent.id, name: "Review", prompt: "Review.", intervalMinutes: 5, enabled: true, now: start,
+    });
+    const [dispatched] = await loops.dispatchDue(new Date("2026-07-14T00:05:00.000Z"), 1);
+    expect(dispatched.session.agent.thinking).toBe("medium");
+    expect(dispatched.session.agent.subagents).toEqual(roles);
+
+    // A later Agent edit never reaches the Session it already created.
+    await agents.update(agent.id, { thinking: "low", subagents: [{ name: "writer", description: "Writes" }] });
+    const stored = await new PgSessionStore(harness.pool).getById(dispatched.session.id);
+    expect(stored?.agent).toMatchObject({ thinking: "medium", subagents: roles });
+  });
+
   it("disables an orphaned Loop instead of failing every due poll", async () => {
     const start = new Date("2026-07-14T00:00:00.000Z");
     const agent = await agents.create({

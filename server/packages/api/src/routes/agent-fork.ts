@@ -42,6 +42,9 @@ export function agentForkRoutes(
       model: config.model, system: config.system, runtime: config.runtime,
       thinking: config.thinking,
       tools: config.tools, mcpServers: config.mcpServers, sandbox: config.sandbox,
+      // Roles are configuration and deep-copied with it (#362); Sessions,
+      // Loops and Delegation Executions are not copied.
+      subagents: config.subagents,
       // The fork runs its Sessions in the same Environment (ADR-0024).
       ...(config.environmentId ? { environmentId: config.environmentId } : {}),
       skills: [],

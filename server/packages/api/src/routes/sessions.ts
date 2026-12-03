@@ -1,7 +1,7 @@
 import type { OpenAPIHono } from "@hono/zod-openapi";
 import { HTTPException } from "hono/http-exception";
 import type { DelegationStore, SandboxStatus, Session, SessionShareStore, AgentStore, EventLogStore, SessionStore, WorkspaceMetadataStore } from "@oma-server/store";
-import { SessionCreationConflictError, SessionWorkspaceDeletedError, workspaceObjectPrefix, decodeSessionUpdatedAtCursor, sandboxBindingId } from "@oma-server/store";
+import { SessionCreationConflictError, SessionWorkspaceDeletedError, workspaceObjectPrefix, decodeSessionUpdatedAtCursor, sandboxBindingId, withoutSubagents } from "@oma-server/store";
 import type { SessionRouter } from "@oma-server/session-router";
 import type { TenantContext } from "../types.js";
 import { sharedSession } from "../lib/public-projection.js";
@@ -131,7 +131,9 @@ export function sessionRoutes(deps: SessionRouteDeps): OpenAPIHono<Env> {
         if (!deps.environments) throw new EnvironmentError(404, "environment_not_found", "Environment not found");
         await deps.environments.bindable(tenant.tenantId, environmentIdInput);
       }
-      return { agent, environmentId: environmentIdInput ?? agent.environmentId };
+      // A non-Loop top-level Session reads the Agent's current roles each Turn,
+      // so its snapshot does not duplicate them (#362).
+      return { agent: withoutSubagents(agent), environmentId: environmentIdInput ?? agent.environmentId };
     };
     const key = c.req.header("Idempotency-Key");
     if (key !== undefined) {

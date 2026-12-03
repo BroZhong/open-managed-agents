@@ -3,7 +3,7 @@ import type { DelegationStore, DelegationExecution, DelegationAcceptInput, Deleg
 import type { SessionStore } from "./interfaces/session-store.js";
 import type { PendingEventStore, PendingEventFence } from "./interfaces/pending-event-store.js";
 import type { EventLogStoreAppendInput } from "./interfaces/event-log-store.js";
-import type { Session, StoredEvent } from "./types.js";
+import { withoutSubagents, type Session, type StoredEvent } from "./types.js";
 import { DelegationLimitReached, PendingEventClaimLostError } from "./errors.js";
 
 export type DelegationTable = "executions" | "waits" | "commands" | "resource_uses";
@@ -165,7 +165,9 @@ export abstract class TransactionalDelegationStore implements DelegationStore {
       } else {
         await tx.assertWorkspaceNotDeleted(parent.tenantId, parent.workspaceId);
         // A Child Session runs in its parent's Environment, sharing its Sandbox binding (ADR-0024).
-        child = await tx.sessions.create({ tenantId: parent.tenantId, agentId: parent.agentId, agent: { ...parent.agent, model: input.parentModel }, workspaceId: parent.workspaceId,
+        // A Child Session's roles live on its own DelegationOrigin snapshot, so
+        // the Session's Agent copy never carries them (#362).
+        child = await tx.sessions.create({ tenantId: parent.tenantId, agentId: parent.agentId, agent: withoutSubagents({ ...parent.agent, model: input.parentModel }), workspaceId: parent.workspaceId,
           environmentId: parent.environmentId,
           delegation: { parentSessionId: parent.id, parentTurnId: input.callerTurnId, parentToolUseId: input.callerToolUseId, sandboxSessionId: input.sandboxSessionId } });
       }

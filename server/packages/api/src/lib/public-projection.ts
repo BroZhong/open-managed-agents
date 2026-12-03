@@ -1,11 +1,15 @@
 import type { Agent, Session, Skill } from "@oma-server/store";
 import { publicManagedMcpRefs } from "@oma-server/mcp-catalog";
 
-/** Remove Host-private MCP connection details from an Agent API response. */
+/**
+ * Remove Host-private MCP connection details from an Agent API response. The
+ * documented shape always carries `subagents`, absent storage as `[]` (#362).
+ */
 export function publicAgent(agent: Agent): Agent {
   return {
     ...agent,
     mcpServers: publicManagedMcpRefs(agent.mcpServers),
+    subagents: agent.subagents ?? [],
   };
 }
 

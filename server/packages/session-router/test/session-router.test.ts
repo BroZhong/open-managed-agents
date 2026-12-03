@@ -1454,4 +1454,118 @@ describe("SessionRouter", () => {
       expect(models).toEqual(["claude-3"]);
     });
   });
+
+  // ─── #362: a Turn reads the Agent's current subagent roles ────────────────
+  describe("handleNewEvent - live subagent roles (#362)", () => {
+    // The Router hands the Turn's resolved Agent to the Sandbox lease first;
+    // capture the roles it carried there.
+    function createRoleCapturingSandboxes(roles: (string[] | undefined)[]): NonNullable<SessionRouterDeps["sandboxes"]> {
+      return {
+        async acquire(request) {
+          roles.push(request.agent.subagents?.map((role) => role.name));
+          return null;
+        },
+        async reclaim() {
+          return true;
+        },
+        async retrySettlements() {},
+      };
+    }
+
+    function createFakeAgentStore(initial: Agent) {
+      let current: Agent = initial;
+      return {
+        async getById(id: string): Promise<Agent | null> {
+          return id === current.id ? current : null;
+        },
+        async create(): Promise<Agent> {
+          throw new Error("not implemented");
+        },
+        async list() {
+          throw new Error("not implemented");
+        },
+        async update() {
+          throw new Error("not implemented");
+        },
+        async delete() {
+          return false;
+        },
+        async usesEnvironment() {
+          return false;
+        },
+        setSubagents(subagents: Agent["subagents"]) {
+          current = { ...current, subagents };
+        },
+      };
+    }
+
+    async function runOneTurn(
+      router: SessionRouter,
+      sessionStore: SessionStore,
+      pendingEventStore: PendingEventStore,
+      sessionId: string,
+      agent: Agent,
+    ) {
+      await pendingEventStore.enqueue(sessionId, {
+        type: "user.message",
+        data: { content: [{ type: "text", text: "hi" }] },
+        sessionThreadId: "sthr_primary",
+      });
+      await router.handleNewEvent(sessionId, agent);
+      await sessionStore.updateStatus(sessionId, "idle");
+    }
+
+    it("gives a non-Loop Session the Agent's current roles, not its snapshot's", async () => {
+      const roles: (string[] | undefined)[] = [];
+      const { eventLogStore, pendingEventStore, sessionStore } = createMemoryStores();
+      const agentStore = createFakeAgentStore({ ...testAgent });
+      const router = new SessionRouter({
+        eventLogStore,
+        pendingEventStore,
+        sessionStore,
+        eventStreamHub: new InProcessEventStreamHub(),
+        resolveAdapter: () => new MockAdapter(),
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        agentStore: agentStore as any,
+        sandboxes: createRoleCapturingSandboxes(roles),
+      });
+      // The snapshot of a non-Loop Session carries no roles.
+      const session = await sessionStore.create({
+        tenantId: "tenant_1",
+        agentId: "agent_1",
+        agent: { ...testAgent },
+        workspaceId: "ws_test",
+      });
+      await runOneTurn(router, sessionStore, pendingEventStore, session.id, session.agent);
+      agentStore.setSubagents([{ name: "researcher", description: "Finds sources" }]);
+      await runOneTurn(router, sessionStore, pendingEventStore, session.id, session.agent);
+      expect(roles).toEqual([undefined, ["researcher"]]);
+    });
+
+    it("keeps a Loop-created Session on the roles its trigger snapshotted", async () => {
+      const roles: (string[] | undefined)[] = [];
+      const { eventLogStore, pendingEventStore, sessionStore } = createMemoryStores();
+      const agentStore = createFakeAgentStore({ ...testAgent, subagents: [{ name: "researcher", description: "Finds sources" }] });
+      const router = new SessionRouter({
+        eventLogStore,
+        pendingEventStore,
+        sessionStore,
+        eventStreamHub: new InProcessEventStreamHub(),
+        resolveAdapter: () => new MockAdapter(),
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        agentStore: agentStore as any,
+        sandboxes: createRoleCapturingSandboxes(roles),
+      });
+      const session = await sessionStore.create({
+        tenantId: "tenant_1",
+        agentId: "agent_1",
+        agent: { ...testAgent, subagents: [{ name: "researcher", description: "Finds sources" }] },
+        workspaceId: "ws_loop",
+        loopId: "loop_1",
+      });
+      agentStore.setSubagents([{ name: "writer", description: "Writes" }]);
+      await runOneTurn(router, sessionStore, pendingEventStore, session.id, session.agent);
+      expect(roles).toEqual([["researcher"]]);
+    });
+  });
 });

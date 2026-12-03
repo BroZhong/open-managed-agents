@@ -59,6 +59,28 @@ describe("Agent fork", () => {
     expect(source.sandbox!.enabled).toBe(true);
   });
 
+  it("deep-copies subagent roles, leaving the source and the copy independent (#362)", async () => {
+    const { app, agentStore, fork } = await setup();
+    const roles = [
+      { name: "researcher", description: "Finds sources", model: "provider/research", thinking: "high" as const, system: "Cite every claim." },
+      { name: "writer", description: "Drafts prose" },
+    ];
+    const source = await agentStore.create({ tenantId: "dev", name: "Roles", model: "m", system: "s", runtime: "pi-agent", subagents: roles });
+    const response = await fork(source.id, "Roles copy");
+    expect(response.status).toBe(201);
+    const copy = await response.json();
+    expect(copy.subagents).toEqual(roles);
+    const storedSource = (await agentStore.getById(source.id))!;
+    const storedCopy = (await agentStore.getById(copy.id))!;
+    expect(storedCopy.subagents).not.toBe(storedSource.subagents);
+
+    await app.request(`/v1/agents/${copy.id}`, {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ subagents: [{ name: "edit", description: "Edits" }] }),
+    });
+    expect((await agentStore.getById(source.id))?.subagents).toEqual(roles);
+    expect((await agentStore.getById(copy.id))?.subagents).toEqual([{ name: "edit", description: "Edits" }]);
+  });
+
   it("rejects cross-tenant sources and invalid names without creating an Agent", async () => {
     const { fork, agentStore } = await setup();
     const foreign = await agentStore.create({ tenantId: "other", name: "Foreign", model: "m", system: "s", runtime: "mock" });

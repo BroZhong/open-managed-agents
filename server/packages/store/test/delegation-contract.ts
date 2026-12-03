@@ -59,6 +59,19 @@ export function delegationContract(name: string, create: () => Promise<Delegatio
       const plain = await stores.delegationStore.accept(input, parentFence);
       expect((await stores.sessionStore.getById(plain.childId))?.environmentId).toBeUndefined();
     });
+    it("does not copy the parent snapshot's subagent roles into a Child Session (#362)", async () => {
+      // A Loop Session keeps the roles of its trigger; its child must not.
+      const agent = await stores.agentStore.create({ tenantId: "tenant-a", name: "Roles", model: "model", system: "system", runtime: "pi", subagents: [{ name: "researcher", description: "Finds sources" }] });
+      const parent = await stores.sessionStore.create({ tenantId: "tenant-a", agentId: agent.id, agent: { ...agent }, workspaceId: "shared-workspace" });
+      await stores.pendingEventStore.enqueue(parent.id, { type: "user.message", data: { content: [{ type: "text", text: "parent" }] }, sessionThreadId: "sthr_primary" });
+      const claim = await stores.pendingEventStore.claim!(parent.id, "roles-owner", 60_000);
+      const fence = { eventId: claim!.event.id, ownerId: claim!.ownerId, generation: claim!.generation };
+      const child = await stores.delegationStore.accept({ ...input, callerSessionId: parent.id, sandboxSessionId: parent.id }, fence);
+      const snapshot = (await stores.sessionStore.getById(child.childId))!.agent;
+      expect("subagents" in snapshot).toBe(false);
+      expect(snapshot.model).toBe("provider/parent-model");
+    });
+
     it("rejects new children in a deleted Workspace while accepted input and resume remain usable", async () => {
       await stores.workspaceStore.create({ tenantId: input.tenantId, id: "shared-workspace" });
       const accepted = await stores.delegationStore.accept(input, parentFence);
