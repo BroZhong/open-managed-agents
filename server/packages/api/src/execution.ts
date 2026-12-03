@@ -82,6 +82,20 @@ export async function startExecution(deps: PgStores & {
     capacity, pendingClaimOwnerId: owner,
     maxConcurrentSubagents: Number(process.env.SUBAGENT_MAX_CONCURRENT ?? 4),
     maxSubagentModelSteps: Number(process.env.SUBAGENT_MAX_MODEL_STEPS ?? 500),
+    // A delegation's target model and thinking level are checked before the
+    // Child Session is accepted (#362): an unavailable role model or an
+    // unsupported level is a tool error, never a silent fallback.
+    subagentModelCapabilities: async ({ tenantId, model, thinking }) => {
+      try {
+        const levels = await modelProviders.supportedThinkingLevels(tenantId, model);
+        if (thinking !== undefined && !levels.includes(thinking)) {
+          return { ok: false, error: `The subagent model ${model} does not support thinking level "${thinking}". Choose another level or remove the role's thinking configuration.` };
+        }
+        return { ok: true };
+      } catch {
+        return { ok: false, error: `The subagent model ${model} is unavailable for this Tenant.` };
+      }
+    },
     onDrainError: reportDrainFailure,
   });
   const cleanup = new PgSessionCleanupStore(deps.pool);

@@ -8,6 +8,12 @@ the lost Runner accepted), #250 (the takeover limit), #251 (delegation tool
 results), #252 (Child executions), #253 (the Turn's original model and
 thinking) and #254 (shutdown handoff) complete it.
 
+#362 makes a named Child Session's role part of what a takeover keeps: the role
+it was created with is frozen on its `DelegationOrigin`, so a takeover before
+the Turn's first resolution runs the same role, and one after it keeps the
+`plan.config` the first `agent.context_start` recorded. Editing or deleting
+that role on the Agent during the loss changes neither.
+
 Supersedes ADR-0010 §7. Revises ADR-0010 §4, ADR-0013 ("without adding
 automatic recovery of uncertain executions"), ADR-0014 "Structured
 continuation", ADR-0016 on Host-generated results, ADR-0018 "Release boundary"
@@ -192,7 +198,9 @@ Delegation Execution under a claim that takes its input over makes that claim
 its owner: the execution keeps running, takes the claim's owner and
 generation, and names the Turn the takeover continues, the one an earlier
 attempt named or, when none named it in the log, this attempt's. It keeps the
-configuration its first attempt recorded and the slot of the parent's
+configuration its first attempt recorded — a named role's fixed model and
+thinking included, read from the Child Session's frozen snapshot rather than
+from the Agent's current roles (#362) — and the slot of the parent's
 concurrency limit it occupies. A running execution holds its slot until it
 ends, also while its owner is lost: a queued sibling does not start in its
 slot before its own Session's takeover continues it, and counting the running

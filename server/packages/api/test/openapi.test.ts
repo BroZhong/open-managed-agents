@@ -245,6 +245,18 @@ describe("OpenAPI contract", () => {
     });
     expect(schemas.UpdateAgentInput.properties).toHaveProperty("expectedUpdatedAt");
     expect(document.paths?.["/v1/agents/{id}"]?.post?.responses?.["409"]?.description).toContain("agent_conflict");
+    // #362 phase 2: a delegation reports the role it was accepted as and a
+    // strongly typed effective configuration, including legacy spellings.
+    expect(schemas.DelegationExecution.properties.subagent).toEqual({ $ref: "#/components/schemas/SubagentSnapshot" });
+    expect(schemas.DelegationExecution.properties.subagentType.type).toBe("string");
+    expect(schemas.SubagentSnapshot.required).toEqual(["name"]);
+    expect(schemas.DelegationExecution.properties.effectiveConfig.properties.model).toMatchObject({ type: "string" });
+    expect(schemas.DelegationExecution.properties.effectiveConfig.properties.modelSource.enum).toEqual(["subagent", "parent", "override", "agent"]);
+    expect(schemas.DelegationExecution.properties.effectiveConfig.properties.modelSource.description).toContain("before named roles existed");
+    expect(schemas.DelegationExecution.properties.effectiveConfig.properties.thinkingSource.enum).toEqual(["subagent", "override", "agent", "model_default", "model-default"]);
+    expect(schemas.DelegationExecution.properties.effectiveConfig.properties.thinkingSource.description).toContain("legacy spelling");
+    expect(schemas.DelegationOrigin.properties.subagent).toMatchObject({
+      allOf: [{ $ref: "#/components/schemas/SubagentSnapshot" }, { description: expect.stringContaining("general-purpose") }] });
     for (const name of ["Skill", "SkillSummary", "EquippedSkill"]) {
       expect(schemas[name].required).toContain("createdAt");
       expect(schemas[name].properties.createdAt).toMatchObject({

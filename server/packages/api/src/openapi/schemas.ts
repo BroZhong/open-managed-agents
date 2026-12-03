@@ -589,12 +589,29 @@ export const PathResultSchema = z
   .object({ path: z.string() })
   .openapi("PathResult");
 
-export const DelegationOriginSchema = z.object({ parentSessionId: z.string(), parentTurnId: z.string(), parentToolUseId: z.string() }).openapi("DelegationOrigin");
+export const SubagentSnapshotSchema = z.object({
+  name: z.string().openapi({ description: "Role name the Child Session was created with. Later edits, renames or deletions of the Agent's roles never change it." }),
+  model: z.string().optional().openapi({ description: "The role's fixed model, when it configured one; otherwise the child inherited the calling parent Turn model." }),
+  thinking: z.string().optional().openapi({ description: "The role's fixed thinking level, when it configured one." }),
+  system: z.string().optional().openapi({ description: "The role's own instructions, injected into this Child Session only." }),
+}).openapi("SubagentSnapshot");
+export const DelegationOriginSchema = z.object({ parentSessionId: z.string(), parentTurnId: z.string(), parentToolUseId: z.string(),
+  subagent: SubagentSnapshotSchema.optional().openapi({ description: "Frozen role of this Child Session; absent for general-purpose and for records created before named roles existed." }) }).openapi("DelegationOrigin");
 export const DelegationExecutionSchema = z.object({
   id: z.string(), childId: z.string(), callerSessionId: z.string(), callerTurnId: z.string(), callerToolUseId: z.string(),
   prompt: z.string(), mode: z.string(), status: z.string().openapi({ description: "Execution state; clients preserve unknown future states." }),
   turnId: z.string().optional(), model: z.string().optional(), thinking: z.string().optional(), maxSteps: z.number().int(),
-  effectiveConfig: z.object({ model: z.unknown().optional(), thinking: z.unknown().optional(), maxSteps: z.unknown().optional(), modelSource: z.unknown().optional(), thinkingSource: z.unknown().optional() }).optional(),
+  subagentType: z.string().optional().openapi({ description: "Role name, for query and display; absent for general-purpose and for records created before named roles existed. Always equals the frozen snapshot's name when both are present." }),
+  subagent: SubagentSnapshotSchema.optional().openapi({ description: "The role configuration frozen when this execution's Child Session was created, read from the Child Session itself — never the Agent's current roles." }),
+  effectiveConfig: z.object({
+    model: z.string().optional().openapi({ description: "The model the execution actually ran with." }),
+    modelSource: z.enum(["subagent", "parent", "override", "agent"]).optional().openapi({
+      description: "How the model was chosen. New records write \"subagent\" (the Child Session's frozen role) or \"parent\" (inherited from the calling parent Turn). \"override\" and \"agent\" appear only on records accepted before named roles existed." }),
+    thinking: z.string().optional().openapi({ description: "The thinking level the execution actually ran with. A caller's tool argument that a role's level replaced is never reported here." }),
+    thinkingSource: z.enum(["subagent", "override", "agent", "model_default", "model-default"]).optional().openapi({
+      description: "How the thinking level was chosen. New records write \"subagent\" (the Child Session's frozen role), \"override\" (the caller's tool argument), \"agent\" (the Agent's preference, adapted to the model) or \"model_default\". \"model-default\" is the legacy spelling found on older records and means the same as \"model_default\"." }),
+    maxSteps: z.number().int().optional(),
+  }).optional(),
   result: z.object({ status: z.string(), reason: z.string(), output: z.string(), trace: z.object({ sessionId: z.string(), turnId: z.string().optional(), afterSeq: z.number().optional() }) }).optional(),
   notificationStatus: z.string().optional(), createdAt: DateTimeSchema, updatedAt: DateTimeSchema,
   commands: z.array(z.object({ id: z.string(), executionId: z.string(), kind: z.string(), message: z.string(), status: z.string(), createdAt: DateTimeSchema, appliedEventSeq: z.number().optional(), callerSessionId: z.string(), callerTurnId: z.string(), callerToolUseId: z.string() })).optional(),

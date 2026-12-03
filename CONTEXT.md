@@ -58,20 +58,26 @@ Session thinking intensity is an optional persisted override. An absent/null
 preference follows the current Agent on each new Turn; Loop Sessions retain
 their Agent snapshot. Changing it affects future Turns only, never another
 Session or the Agent itself; a **Resumed Turn** keeps the thinking its first
-attempt ran with. Explicit Delegation Execution settings and the
-configuration recorded by a resumed wait retain precedence. Pi adapts the
-preference to model capabilities.
+attempt ran with. A Child Session's **Subagent Role** outranks both the
+`Agent` tool's argument and the Agent's preference and is validated against
+the model rather than adapted; otherwise explicit Delegation Execution settings
+and the configuration recorded by a resumed wait retain precedence. Pi adapts
+the preference to model capabilities.
 
 **Child Session**:
-A durable Session created by a parent's `Agent` tool. It belongs to the same configured Agent and Tenant, retains its creation parent Session/Turn/tool-use identity, and shares the Workspace and **Sandbox Binding** by default. It does not copy the parent conversation. It never receives its Agent's `system` or **Agent File**s: the Host gives every Child Session the fixed `SUBAGENT_BASE_INSTRUCTIONS` instead — it executes a sub-task delegated by a parent Session, works only on that task, and its final reply is returned to the caller — followed by the Workspace constraints and the equipped **Skills**' descriptions. `childId` is the Session ID; `resume` submits a new Delegation Input to that same Child Session.
+A durable Session created by a parent's `Agent` tool. It belongs to the same configured Agent and Tenant, retains its creation parent Session/Turn/tool-use identity, and shares the Workspace and **Sandbox Binding** by default. It does not copy the parent conversation. It never receives its Agent's `system` or **Agent File**s: the Host gives every Child Session the fixed `SUBAGENT_BASE_INSTRUCTIONS` instead — it executes a sub-task delegated by a parent Session, works only on that task, and its final reply is returned to the caller — then, when its **Subagent Role** configured them, that role's own instructions, then the Workspace constraints and the equipped **Skills**' descriptions. It freezes the role it was created with: later edits, renames or deletions of the Agent's roles never change its model, thinking, instructions or `resume` behaviour. `childId` is the Session ID; `resume` submits a new Delegation Input to that same Child Session.
 _Avoid_: plugin child, business subtype, temporary agent
+
+**Subagent Role**:
+A named delegation target configured on one Agent (`subagents`): a name and a description the main Session discovers, plus optionally a fixed model, a thinking level and its own instructions. A role creates no Agent, is never shared between Agents, and is not a scheduler: `Agent` selects it with `subagent_type`. The main Turn sees only names and descriptions, as `<available_subagents>`; a role's model, thinking and instructions are Host configuration that no tool argument or other Agent can reach. The role an accepted Child Session ran is frozen onto it, so a `resume`, direct user input, queued start or Runner takeover always runs that same role, whatever the Agent lists now. `general-purpose` is the default and names no role.
+_Avoid_: subagent type, agent template, profile, preset
 
 **Delegation Input**:
 A durable task prompt accepted by `Agent`, either for a new Child Session or for `resume`. Every input has its own **Delegation Execution**, calling Session/Turn/tool-use identity, execution mode and budget. Inputs for the same Child Session execute serially.
 _Avoid_: new Agent configuration, user message (its origin is delegation)
 
 **Delegation Execution**:
-The persistent association between one Delegation Input and its child Turn. It records effective configuration, status, input, calling identity, outcome and trace. The execution ID distinguishes initial delegation from later resumes of the same Child Session. A model step is one model request within an execution, not an OMA Turn; the Host assigns 500 steps by default to each execution, including resume. The parent cannot override the budget; budget exhaustion returns a status for the parent to decide whether to resume. Its child Turn resumes on another Runner like any **Resumed Turn**, keeping its step count. An execution is unfinished from its acceptance until it ends, also while its owner is lost. A parent has at most four unfinished executions, counted when `Agent` accepts the input: a fifth `Agent` call, background or `resume` alike, returns a tool error and the parent's Turn continues. An accepted execution starts as soon as a Runner claims its input (ADR-0027).
+The persistent association between one Delegation Input and its child Turn. It records effective configuration — including its model and thinking sources, `"subagent"` when the child's **Subagent Role** fixed them and `"parent"` when they were inherited — status, input, calling identity, outcome and trace. The execution ID distinguishes initial delegation from later resumes of the same Child Session. A model step is one model request within an execution, not an OMA Turn; the Host assigns 500 steps by default to each execution, including resume. The parent cannot override the budget; budget exhaustion returns a status for the parent to decide whether to resume. Its child Turn resumes on another Runner like any **Resumed Turn**, keeping its step count. An execution is unfinished from its acceptance until it ends, also while its owner is lost. A parent has at most four unfinished executions, counted when `Agent` accepts the input: a fifth `Agent` call, background or `resume` alike, returns a tool error and the parent's Turn continues. An accepted execution starts as soon as a Runner claims its input (ADR-0027).
 _Avoid_: childId (the Child Session can contain multiple executions)
 
 **Delegation Result**:

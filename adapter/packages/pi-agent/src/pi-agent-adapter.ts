@@ -345,7 +345,9 @@ export class PiAgentAdapter implements Adapter {
       await input.execution?.onResolved?.({
         model: `${model.provider}/${model.id}`,
         thinking: thinkingLevel,
-        thinkingSource: requestedThinking !== undefined ? "override" : input.agent.thinking != null ? "agent" : "model_default",
+        thinkingSource: requestedThinking !== undefined
+          ? input.execution?.thinkingSource ?? "override"
+          : input.agent.thinking != null ? "agent" : "model_default",
       });
       const hasToolExecutor = input.toolExecutor !== undefined;
       const resourceLoaderOptions = buildResourceLoaderOptions(input.agent);

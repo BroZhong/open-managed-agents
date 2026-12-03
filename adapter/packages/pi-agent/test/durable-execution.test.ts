@@ -90,6 +90,23 @@ describe("effective execution configuration", () => {
     expect(events).toMatchObject([{ type: "session.error", error: { message: "Execution lease lost" } }]);
     expect(sessionFactory).not.toHaveBeenCalled();
   });
+  it("records a role-pinned thinking level as the role's, not the caller's override", async () => {
+    const start = vi.fn(async (_args: SessionFactoryArgs) => {});
+    const onResolved = vi.fn(async () => {});
+    const value = input(); value.execution = { thinking: "high", thinkingSource: "subagent", onResolved };
+    expect(await collect(new PiAgentAdapter({ _sessionFactory: factory(start) }), value)).toEqual([]);
+    expect(start.mock.calls[0][0].thinkingLevel).toBe("high");
+    expect(onResolved).toHaveBeenCalledWith({ model: "anthropic/claude-sonnet-4-5", thinking: "high", thinkingSource: "subagent" });
+  });
+  it("refuses a role level the child model does not support instead of substituting another", async () => {
+    const start = vi.fn(async (_args: SessionFactoryArgs) => {});
+    const onResolved = vi.fn(async () => {});
+    const value = input(); value.execution = { thinking: "max", thinkingSource: "subagent", onResolved };
+    const events = await collect(new PiAgentAdapter({ _sessionFactory: factory(start) }), value);
+    expect(events).toMatchObject([{ type: "session.error", error: { message: "Unsupported thinking level: max" } }]);
+    expect(onResolved).not.toHaveBeenCalled();
+    expect(start).not.toHaveBeenCalled();
+  });
 });
 
 describe("Agent thinking preference", () => {

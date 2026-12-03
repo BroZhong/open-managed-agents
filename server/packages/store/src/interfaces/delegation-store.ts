@@ -1,6 +1,6 @@
 import type { PendingEventFence } from "./pending-event-store.js";
 import type { EventLogStoreAppendInput } from "./event-log-store.js";
-import type { Session, StoredEvent } from "../types.js";
+import type { Session, StoredEvent, SubagentSnapshot } from "../types.js";
 
 export type DelegationMode = "sync" | "async";
 export type DelegationStatus = "queued" | "running" | "completed" | "failed" | "interrupted" | "budget_exhausted" | "recovery_required";
@@ -16,6 +16,14 @@ export interface DelegationOrigin {
   parentToolUseId: string;
   /** Immutable resource identity inherited by every resumed execution. */
   sandboxSessionId: string;
+  /**
+   * The named role this Child Session was created with (#362), frozen at
+   * acceptance. Absent for a `general-purpose` child and for one created
+   * before roles existed. Later edits, renames or deletions of the Agent's
+   * roles never reach it: every resume, direct input and takeover runs the
+   * role as it was.
+   */
+  subagent?: SubagentSnapshot;
 }
 export interface DelegationExecution extends DelegationCaller {
   id: string;
@@ -27,9 +35,16 @@ export interface DelegationExecution extends DelegationCaller {
   prompt: string;
   apiKeyId?: string;
   model?: string;
-  /** Present on executions accepted under parent-model inheritance; absent on legacy records. */
-  modelSource?: "parent";
+  /**
+   * How `model` was chosen: `subagent` from the Child Session's frozen role
+   * (#362), `parent` by inheriting the calling parent Turn's model. `override`
+   * and `agent` appear on records accepted before roles existed, when the
+   * runtime resolved the model, and are read but never written again.
+   */
+  modelSource?: "subagent" | "parent" | "override" | "agent";
   thinking?: string;
+  /** The named role (#362); absent for `general-purpose` and legacy records. */
+  subagentType?: string;
   maxSteps: number;
   turnId?: string;
   effectiveConfig?: Record<string, unknown>;
@@ -58,6 +73,14 @@ export interface DelegationAcceptInput extends DelegationCaller {
   apiKeyId?: string;
   /** Trusted Host snapshot of the calling parent Turn model, including its provider. */
   parentModel: string;
+  /**
+   * The role a NEW Child Session is created with (#362), frozen onto its
+   * DelegationOrigin in the same transaction. Ignored on resume: the child's
+   * frozen snapshot governs. Only the fields the role configures are set.
+   */
+  subagent?: SubagentSnapshot;
+  /** The role's name, for the execution's query index; omitted for `general-purpose`. */
+  subagentType?: string;
   /** Trusted Host snapshot of the calling parent Turn thinking level; a synchronous wait resumes with it. */
   parentThinking?: string;
   thinking?: string;
@@ -213,6 +236,13 @@ export interface DelegationStore {
   reconcileTerminatedExecutions(sessionId?: string, limit?: number): Promise<DelegationExecution[]>;
   accept(input: DelegationAcceptInput, fence: PendingEventFence): Promise<DelegationExecution>;
   getChild(tenantId: string, childId: string): Promise<Session | null>;
+  /**
+   * The frozen role snapshot of each named Child Session in this Tenant, by
+   * child id (#362). A child without one, another Tenant's child and an
+   * unknown id are absent from the result. One read for a whole page, so
+   * listing executions never fans out into a transaction per row.
+   */
+  childSubagents(tenantId: string, childIds: readonly string[]): Promise<Record<string, SubagentSnapshot>>;
   getExecution(tenantId: string, executionId: string): Promise<DelegationExecution | null>;
   listExecutions(tenantId: string, opts: { callerSessionId?: string; callerTurnId?: string; callerToolUseId?: string; childId?: string; limit?: number; afterId?: string }): Promise<DelegationExecution[]>;
   /**
