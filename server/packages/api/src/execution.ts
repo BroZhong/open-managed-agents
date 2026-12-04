@@ -89,7 +89,7 @@ export async function startExecution(deps: PgStores & {
       try {
         const levels = await modelProviders.supportedThinkingLevels(tenantId, model);
         if (thinking !== undefined && !levels.includes(thinking)) {
-          return { ok: false, error: `The subagent model ${model} does not support thinking level "${thinking}". Choose another level or remove the role's thinking configuration.` };
+          return { ok: false, error: `The subagent model ${model} does not support thinking level "${thinking}". Choose another level or remove that thinking configuration.` };
         }
         return { ok: true };
       } catch {

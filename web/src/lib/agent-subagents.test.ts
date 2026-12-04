@@ -18,6 +18,19 @@ const draft = (patch: Partial<SubagentDraft> = {}): SubagentDraft => ({
   ...patch,
 });
 
+describe("role wire mapping", () => {
+  it("sends role instructions exactly as typed and omits them when blank", () => {
+    expect(subagentWire(draft({ system: "Review strictly.\n  Keep the indents." })).system)
+      .toBe("Review strictly.\n  Keep the indents.");
+    expect(subagentWire(draft({ system: "   " }))).not.toHaveProperty("system");
+    expect(subagentWire(draft({ system: "" }))).not.toHaveProperty("system");
+    // Names, descriptions and models are trimmed; unset fields are omitted, never null.
+    expect(subagentWire(draft({ name: " reviewer ", description: " plan ", model: " m/one " })))
+      .toEqual({ name: "reviewer", description: "plan", model: "m/one" });
+    expect(subagentWire(draft({ model: "  " }))).not.toHaveProperty("model");
+  });
+});
+
 describe("role validation (#362 backend contract mirrors)", () => {
   it("accepts a minimal role and rejects the name shapes the Host refuses", () => {
     expect(validateSubagentDraft(draft(), [])).toEqual({});
@@ -88,8 +101,9 @@ describe("wire conversion", () => {
 
   it("omits unset optional fields instead of sending null", () => {
     expect(subagentWire(draft({ model: "  ", system: "   " }))).toEqual({ name: "reviewer", description: "Reviews a draft plan" });
+    // Role instructions keep their exact text: only an all-blank value is unset.
     expect(subagentWire(draft({ name: " reviewer ", description: " Reviews ", model: " openai/gpt ", thinking: "low", system: " Be terse " })))
-      .toEqual({ name: "reviewer", description: "Reviews", model: "openai/gpt", thinking: "low", system: "Be terse" });
+      .toEqual({ name: "reviewer", description: "Reviews", model: "openai/gpt", thinking: "low", system: " Be terse " });
     expect(subagentsWire([draft(), draft({ name: "writer" })])).toHaveLength(2);
     expect(subagentsWire([])).toEqual([]);
   });

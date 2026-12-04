@@ -75,6 +75,19 @@ export interface SubagentSnapshot {
   system?: string;
 }
 
+/** The built-in child role every Agent can delegate to; naming no role runs it. */
+export const GENERAL_PURPOSE_SUBAGENT = "general-purpose";
+
+/** The role a Child Session runs: its frozen one, or the built-in when it has none. */
+export function subagentRoleName(snapshot?: Pick<SubagentSnapshot, "name">): string {
+  return snapshot?.name ?? GENERAL_PURPOSE_SUBAGENT;
+}
+
+/** Why a resume may not name a different role than the one its child was created with. */
+export function subagentRoleMismatch(name: string): string {
+  return `This Child Session was created as subagent_type "${name}"; resume it without subagent_type or with the same one.`;
+}
+
 export interface Agent {
   id: string;
   tenantId: string;

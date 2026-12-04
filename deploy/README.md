@@ -583,6 +583,7 @@ Role's fixed model and thinking level are checked by the Runner before a Child
 Session is accepted, and an `Agent` call naming a role the Agent no longer
 lists fails as a tool error. Existing Child Sessions keep the role frozen on
 their `DelegationOrigin`, so this release does not need their rows touched.
+
 `subagent.result` is a visible result notification. Only
 `subagent.result_claimed` enters the model's history. An accepted Interrupt is
 reported as `requested`; the canonical aborted Turn confirms actual stopping.

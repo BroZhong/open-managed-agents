@@ -30,7 +30,7 @@ function ExecutionConfiguration({ execution }: { execution: DelegationExecution 
   const snapshot = execution.subagent;
   const model = delegationModelLabel(execution);
   const thinking = delegationThinkingLabel(execution);
-  if (!role && !model.value && !thinking.value && !thinking.requested) return null;
+  if (!role && !model.value && !thinking.value && !thinking.configured) return null;
   return <section aria-label="Execution configuration" className="space-y-2 rounded-lg border border-[var(--color-border)] p-3 text-xs">
     <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1.5">
       {role && <>
@@ -54,14 +54,14 @@ function ExecutionConfiguration({ execution }: { execution: DelegationExecution 
           {thinking.source && <span className="rounded-full bg-[var(--color-bg-muted)] px-2 py-0.5 text-[var(--color-fg-muted)]">{thinking.source}</span>}
         </dd>
       </>}
-      {thinking.requested && <>
-        <dt className="text-[var(--color-fg-subtle)]">Requested thinking</dt>
-        <dd>{thinkingLevelLabel(thinking.requested)}</dd>
+      {thinking.configured && <>
+        <dt className="text-[var(--color-fg-subtle)]">Configured thinking</dt>
+        <dd className="flex flex-wrap items-center gap-2">
+          <span>{thinkingLevelLabel(thinking.configured.value)}</span>
+          <span className="rounded-full bg-[var(--color-bg-muted)] px-2 py-0.5 text-[var(--color-fg-muted)]">{thinking.configured.source}</span>
+        </dd>
       </>}
     </dl>
-    {thinking.replacedRequest && <p className="text-[var(--color-fg-muted)]">
-      {`The caller requested ${thinkingLevelLabel(thinking.replacedRequest)}; the role configuration replaced it.`}
-    </p>}
     {snapshot?.system && <details>
       <summary className="cursor-pointer">Role instructions snapshot</summary>
       <pre className="mt-2 max-h-80 overflow-auto whitespace-pre-wrap break-words rounded-md bg-[var(--color-bg-muted)] p-2">{snapshot.system}</pre>

@@ -179,8 +179,8 @@ it("summarises the frozen role, the effective model and thinking with human-read
   expect(within(config).getByText("bigmodel/glm-5.3")).toBeTruthy();
   expect(within(config).getAllByText("Role configuration")).toHaveLength(2);
   expect(within(config).getByText("高")).toBeTruthy();
-  // The overridden tool parameter is named as such, never as the effective value.
-  expect(within(config).getByText("The caller requested 低; the role configuration replaced it.")).toBeTruthy();
+  // The record stores the winning level; nothing is presented as a replaced request.
+  expect(within(config).queryByText(/caller requested/)).toBeNull();
   const snapshot = within(config).getByText("Role instructions snapshot");
   expect(snapshot.closest("details")?.open).toBe(false);
   fireEvent.click(snapshot);
@@ -205,9 +205,11 @@ it("renders a historical execution without a role, sources or snapshot, and a ge
   mount(<ExecutionSummary execution={{ ...execution, model: "openai-codex/gpt-5.5", thinking: "low" }} />);
   const config = screen.getByRole("region", { name: "Execution configuration" });
   expect(within(config).getByText("openai-codex/gpt-5.5")).toBeTruthy();
-  expect(within(config).getByText("Requested thinking")).toBeTruthy();
+  expect(within(config).getByText("Configured thinking")).toBeTruthy();
+  expect(within(config).getByText("Set by caller")).toBeTruthy();
   expect(within(config).getByText("低")).toBeTruthy();
-  expect(within(config).queryByText(/Role configuration|Inherited|Set by caller|Agent default|Model default|Unknown source/)).toBeNull();
+  // "Set by caller" comes from the record's own thinking; no role is invented.
+  expect(within(config).queryByText(/Role configuration|Inherited|Agent default|Model default|Unknown source/)).toBeNull();
   expect(within(config).queryByText("Role instructions snapshot")).toBeNull();
   expect(within(config).queryByText("Role")).toBeNull();
   cleanup();

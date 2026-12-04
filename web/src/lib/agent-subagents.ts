@@ -120,16 +120,20 @@ export function validateSubagentCollection(drafts: SubagentDraft[]): SubagentCol
   return { roles, descriptions, valid };
 }
 
-/** The `subagents` wire item: trimmed, unset optional fields omitted (never null). */
+/**
+ * The `subagents` wire item: unset optional fields omitted (never null). Names,
+ * descriptions and models are trimmed (the Host stores those trimmed); role
+ * instructions are sent exactly as typed — the Host only normalises an
+ * all-whitespace value to unset.
+ */
 export function subagentWire(draft: SubagentDraft): AgentSubagent {
   const model = draft.model.trim();
-  const system = draft.system.trim();
   return {
     name: draft.name.trim(),
     description: draft.description.trim(),
     ...(model ? { model } : {}),
     ...(draft.thinking ? { thinking: draft.thinking } : {}),
-    ...(system ? { system } : {}),
+    ...(draft.system.trim() ? { system: draft.system } : {}),
   };
 }
 

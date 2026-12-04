@@ -3,7 +3,7 @@ import type {
   DelegationWait, PendingEventFence, PendingEventStore, Session,
   SessionStore, StoredEvent, SubagentSnapshot, TurnConfig,
 } from "@oma-server/store";
-import { PendingEventClaimLostError, presentContextData, presentEvent, subagentSnapshot } from "@oma-server/store";
+import { GENERAL_PURPOSE_SUBAGENT, PendingEventClaimLostError, presentContextData, presentEvent, subagentRoleMismatch, subagentRoleName, subagentSnapshot } from "@oma-server/store";
 import type {
   AdapterExecution, AgentToolResultEvent, HostSubagentCapability,
   SubagentCallContext,
@@ -34,6 +34,15 @@ export interface DelegationRun {
   onWait?(toolUseId: string): void;
 }
 
+/**
+ * Read-only capability check of a delegation's target model and thinking
+ * level (#362), run before the execution is accepted: a refusal creates no
+ * Child Session and takes no admission place. The Adapter's final gate
+ * remains the backstop. Absent ⇒ no preflight.
+ */
+export type SubagentModelCapabilities = (input: { tenantId: string; model: string; thinking?: string }) =>
+  Promise<{ ok: true } | { ok: false; error: string }>;
+
 interface CoordinatorDeps {
   store: DelegationStore;
   pending: PendingEventStore;
@@ -50,14 +59,7 @@ interface CoordinatorDeps {
   maxConcurrent: number;
   /** Fallback poll of a synchronous wait, for a lost child-completion hint. */
   pollMs?: number;
-  /**
-   * Read-only capability check of a delegation's target model and thinking
-   * level (#362), run before the execution is accepted: a refusal creates no
-   * Child Session and takes no admission place. Absent ⇒ no preflight; the
-   * Adapter's final gate still applies.
-   */
-  modelCapabilities?: (input: { tenantId: string; model: string; thinking?: string }) =>
-    Promise<{ ok: true } | { ok: false; error: string }>;
+  modelCapabilities?: SubagentModelCapabilities;
 }
 
 /**
@@ -101,7 +103,7 @@ export class DelegationCoordinator {
    * roles are invisible and an unknown one creates nothing.
    */
   private role(run: DelegationRun, name: string | undefined): AgentSubagent | undefined {
-    if (name === undefined || name === "general-purpose") return undefined;
+    if (name === undefined || name === GENERAL_PURPOSE_SUBAGENT) return undefined;
     const role = this.roles(run).find((candidate) => candidate.name === name);
     if (!role) throw new Error(`Unknown subagent_type "${name}": this Agent has no such role. Use one listed in <available_subagents>, or omit subagent_type for general-purpose.`);
     return role;
@@ -110,17 +112,19 @@ export class DelegationCoordinator {
   /**
    * The role a resume keeps: the snapshot frozen on the Child Session when it
    * was created (#362), never the Agent's current roles. Naming the same role
-   * is allowed; naming another is a tool error. A child the call cannot access
-   * is left to `accept`, whose guidance tells the model how to recover.
+   * is allowed; naming another is a tool error. A child this call cannot
+   * access reveals nothing — not even its role — and is left to `accept`,
+   * whose guidance tells the model how to recover.
    */
   private async frozenRole(run: DelegationRun, input: { resume?: string; subagentType?: string }): Promise<SubagentSnapshot | undefined> {
     if (!input.resume) return undefined;
     const child = await this.deps.store.getChild(run.session.tenantId, input.resume);
-    const snapshot = child?.delegation?.subagent;
-    const name = snapshot?.name ?? "general-purpose";
-    if (child && input.subagentType !== undefined && input.subagentType !== name) {
-      throw new Error(`This Child Session was created as subagent_type "${name}"; resume it without subagent_type or with the same one.`);
-    }
+    const accessible = child !== null &&
+      (child.delegation?.parentSessionId === run.session.id || input.resume === run.session.id);
+    if (!accessible) return undefined;
+    const snapshot = child.delegation?.subagent;
+    const name = subagentRoleName(snapshot);
+    if (input.subagentType !== undefined && input.subagentType !== name) throw new Error(subagentRoleMismatch(name));
     return snapshot;
   }
 
@@ -176,7 +180,7 @@ export class DelegationCoordinator {
             });
             if (verdict.ok === false) throw new Error(verdict.error);
           }
-          const roleName = snapshot?.name ?? "general-purpose";
+          const roleName = subagentRoleName(snapshot);
           const maxSteps = this.deps.maxSteps;
           execution = await this.deps.store.accept({
             ...this.caller(run, context.toolUseId),
@@ -186,7 +190,7 @@ export class DelegationCoordinator {
             parentModel,
             thinking,
             ...(snapshot ? { subagent: snapshot } : {}),
-            ...(roleName !== "general-purpose" ? { subagentType: roleName } : {}),
+            ...(roleName !== GENERAL_PURPOSE_SUBAGENT ? { subagentType: roleName } : {}),
             maxSteps,
             // Beyond it the store refuses the call; the tool error tells the
             // model to wait for a child to finish (ADR-0027).

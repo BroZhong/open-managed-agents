@@ -155,6 +155,16 @@ describe("delegation role thinking priority (#362)", () => {
     expect(execution.thinking).toBe("low");
   });
 
+  it("lets a resume set a new tool level when the role configures none", async () => {
+    const h = await harness({ roles: ROLES });
+    const created = await h.accept("plain", "call-1") as { childId: string };
+    expect((await h.executions())[0]?.thinking).toBeUndefined();
+    const resumed = await h.accept("plain", "call-2", { resume: created.childId, thinking: "medium" }) as { executionId: string };
+    expect(await h.stores.delegationStore.getExecution("tenant", resumed.executionId))
+      .toMatchObject({ childId: created.childId, thinking: "medium", modelSource: "parent" });
+    expect(h.calls[1]).toEqual({ tenantId: "tenant", model: "parent/model", thinking: "medium" });
+  });
+
   it("applies the role's level on resume, whatever the caller passes", async () => {
     const h = await harness({ roles: ROLES });
     const created = await h.accept("reviewer", "call-1") as { childId: string };
@@ -270,7 +280,10 @@ const text = (message: string) => event("agent.message", { content: [{ type: "te
  * Child Session's own Turn is assembled from the frozen snapshot. Runs on the
  * memory stores with the fake Sandbox, so no model or cluster is involved.
  */
-async function routerHarness(roles: AgentSubagent[]) {
+async function routerHarness(
+  roles: AgentSubagent[],
+  parentRun?: (input: AdapterInput, write: (event: SessionEvent) => Promise<void>) => Promise<void>,
+) {
   const stores = createMemoryStores();
   const sandbox = new FakeSandboxClient();
   const agent = await stores.agentStore.create({ tenantId: "tenant", name: "Agent", model: "parent/model", system: "parent", runtime: "pi-agent",
@@ -284,6 +297,7 @@ async function routerHarness(roles: AgentSubagent[]) {
     if (input.execution?.isChild) { childInputs.push(input); await write(text("child done")); return "finished"; }
     if (input.subagents && !delegated) {
       delegated = true;
+      if (parentRun) { await parentRun(input, write); return "finished"; }
       await write(event("agent.tool_use", { toolUseId: "call-1", name: "Agent", input: { prompt: "review", subagent_type: "reviewer" } }));
       const output = await input.subagents.delegate({ prompt: "review", subagentType: "reviewer", runInBackground: false }, { toolUseId: "call-1" });
       await write(event("agent.tool_result", { toolUseId: "call-1", content: [{ type: "text", text: JSON.stringify(output) }], isError: false }));
@@ -306,6 +320,52 @@ async function routerHarness(roles: AgentSubagent[]) {
   const [execution] = await stores.delegationStore.listExecutions("tenant", { callerSessionId: parent.id, limit: 10 });
   return { stores, router, parent, agent, execution, childInputs };
 }
+
+describe("two named Child Sessions end to end (#362)", () => {
+  it("runs each role's own model and instructions without crossing into the other", async () => {
+    const roles: AgentSubagent[] = [
+      { name: "reviewer", description: "Reviews", model: "role/reviewer-model", system: "REVIEW-SYSTEM" },
+      { name: "planner", description: "Plans", model: "role/planner-model", system: "PLAN-SYSTEM" },
+    ];
+    const h = await routerHarness(roles, async (input, write) => {
+      for (const role of ["reviewer", "planner"]) {
+        const call = `call-${role}`;
+        await write(event("agent.tool_use", { toolUseId: call, name: "Agent", input: { prompt: role, subagent_type: role } }));
+        const output = await input.subagents!.delegate({ prompt: role, subagentType: role, runInBackground: false }, { toolUseId: call });
+        await write(event("agent.tool_result", { toolUseId: call, content: [{ type: "text", text: JSON.stringify(output) }], isError: false }));
+      }
+    });
+    // Both children were accepted with their own role and ran their own Turn.
+    const executions = await h.stores.delegationStore.listExecutions("tenant", { callerSessionId: h.parent.id, limit: 10 });
+    expect(executions.map((execution) => [execution.subagentType, execution.model]).sort())
+      .toEqual([["planner", "role/planner-model"], ["reviewer", "role/reviewer-model"]]);
+    const bySystem = (system: string) => h.childInputs.find((input) => input.agent.appendSystemPrompt?.includes(system));
+    const reviewer = bySystem("REVIEW-SYSTEM")!;
+    const planner = bySystem("PLAN-SYSTEM")!;
+    expect(reviewer.agent.model).toBe("role/reviewer-model");
+    expect(reviewer.agent.appendSystemPrompt).toEqual([SUBAGENT_BASE_INSTRUCTIONS, "REVIEW-SYSTEM", WORKSPACE_INSTRUCTIONS]);
+    expect(planner.agent.model).toBe("role/planner-model");
+    expect(planner.agent.appendSystemPrompt).toEqual([SUBAGENT_BASE_INSTRUCTIONS, "PLAN-SYSTEM", WORKSPACE_INSTRUCTIONS]);
+    expect(planner.agent.appendSystemPrompt).not.toContain("REVIEW-SYSTEM");
+  });
+});
+
+describe("an asynchronous named Child Session end to end (#362)", () => {
+  it("runs the frozen role after the parent Turn returns", async () => {
+    const roles: AgentSubagent[] = [{ name: "reviewer", description: "Reviews", model: "role/reviewer-model", thinking: "high", system: "REVIEW-SYSTEM" }];
+    const h = await routerHarness(roles, async (input, write) => {
+      await write(event("agent.tool_use", { toolUseId: "call-1", name: "Agent", input: { prompt: "review", subagent_type: "reviewer", run_in_background: true } }));
+      const output = await input.subagents!.delegate({ prompt: "review", subagentType: "reviewer", runInBackground: true }, { toolUseId: "call-1" });
+      await write(event("agent.tool_result", { toolUseId: "call-1", content: [{ type: "text", text: JSON.stringify(output) }], isError: false }));
+    });
+    // The background child is claimed independently once the parent Turn ends.
+    expect(await h.router.waitForIdle(4000)).toBe(true);
+    const [child] = h.childInputs;
+    expect(child?.agent.model).toBe("role/reviewer-model");
+    expect(child?.agent.appendSystemPrompt).toEqual([SUBAGENT_BASE_INSTRUCTIONS, "REVIEW-SYSTEM", WORKSPACE_INSTRUCTIONS]);
+    expect(child?.execution).toMatchObject({ isChild: true, thinking: "high", thinkingSource: "subagent" });
+  });
+});
 
 describe("a named Child Session end to end (#362)", () => {
   it("runs its role's model, thinking and instructions, and keeps them after the role is deleted", async () => {

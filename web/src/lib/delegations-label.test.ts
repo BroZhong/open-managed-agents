@@ -46,18 +46,21 @@ describe("delegation source labels", () => {
     expect(delegationModelLabel({})).toEqual({ value: undefined, source: undefined });
   });
 
-  it("describes effective thinking without passing off an overridden tool parameter", () => {
+  it("describes effective thinking, and an unresolved level as planned with its source", () => {
     expect(delegationThinkingLabel({ effectiveConfig: { thinking: "high", thinkingSource: "subagent" } }))
       .toEqual({ value: "high", source: "Role configuration" });
     expect(delegationThinkingLabel({ effectiveConfig: { thinking: "high" } })).toEqual({ value: "high" });
-    // The role replaced a different caller request: the request is reported as such.
+    // The record stores the winning level, so no level is ever shown as a replaced request.
     expect(delegationThinkingLabel({ thinking: "low", effectiveConfig: { thinking: "high", thinkingSource: "subagent" } }))
-      .toEqual({ value: "high", source: "Role configuration", replacedRequest: "low" });
-    expect(delegationThinkingLabel({ thinking: "high", effectiveConfig: { thinking: "high", thinkingSource: "subagent" } }))
       .toEqual({ value: "high", source: "Role configuration" });
-    // Without a resolved value, the recorded level is only the caller's request.
-    expect(delegationThinkingLabel({ thinking: "low" })).toEqual({ requested: "low" });
-    expect(delegationThinkingLabel({ thinking: "low", effectiveConfig: { model: "m" } })).toEqual({ requested: "low" });
+    // Before resolution the recorded level is the one the execution will run with:
+    // the role's pinned level when the snapshot sets it, else the caller's argument.
+    expect(delegationThinkingLabel({ thinking: "low" }))
+      .toEqual({ configured: { value: "low", source: "Set by caller" } });
+    expect(delegationThinkingLabel({ thinking: "high", subagent: { name: "reviewer", thinking: "high" } }))
+      .toEqual({ configured: { value: "high", source: "Role configuration" } });
+    expect(delegationThinkingLabel({ thinking: "low", effectiveConfig: { model: "m" } }))
+      .toEqual({ configured: { value: "low", source: "Set by caller" } });
     expect(delegationThinkingLabel({ effectiveConfig: {} })).toEqual({});
     expect(delegationThinkingLabel({})).toEqual({});
   });

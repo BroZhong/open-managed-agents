@@ -1,6 +1,7 @@
 import { z } from "@hono/zod-openapi";
 import type { ThinkingOptions } from "@open-managed-agents/adapter-pi-agent";
-export const ThinkingLevelSchema = z.enum(["off", "minimal", "low", "medium", "high", "xhigh", "max"]);
+import { THINKING_LEVELS } from "@oma-server/store";
+export const ThinkingLevelSchema = z.enum(THINKING_LEVELS);
 const CapabilityReferenceSchema = z.object({ provider: z.string(), modelId: z.string() });
 export const ThinkingOptionsSchema = z.object({
   model: z.string(),

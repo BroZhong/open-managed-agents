@@ -118,20 +118,22 @@ export function delegationModelLabel(
 
 /**
  * The thinking level an execution actually ran with, and its source. Only
- * `effectiveConfig` proves an effective value. The recorded `thinking` is the
- * caller's request: without a resolved value it is reported as `requested`,
- * and when a role configuration replaced a different request it is reported as
- * `replacedRequest` — never as the effective level.
+ * `effectiveConfig` proves an effective value. Before a Turn resolves one, the
+ * recorded `thinking` is the level the execution will run with — the role's
+ * pinned level when the snapshot sets it, else the caller's argument — so it
+ * is shown as `configured`, never as the effective value and never described
+ * as a request the Host later replaced.
  */
 export function delegationThinkingLabel(
-  execution: Pick<DelegationExecution, "thinking" | "effectiveConfig">,
-): { value?: string; source?: string; requested?: string; replacedRequest?: string } {
+  execution: Pick<DelegationExecution, "thinking" | "effectiveConfig" | "subagent">,
+): { value?: string; source?: string; configured?: { value: string; source: string } } {
   const config = execution.effectiveConfig;
-  const request = execution.thinking || undefined;
-  if (!config?.thinking) return request ? { requested: request } : {};
-  const label: { value: string; source?: string; replacedRequest?: string } = { value: config.thinking };
-  const source = thinkingSourceLabel(config.thinkingSource);
-  if (source) label.source = source;
-  if (config.thinkingSource === "subagent" && request && request !== config.thinking) label.replacedRequest = request;
-  return label;
+  if (config?.thinking) {
+    const source = thinkingSourceLabel(config.thinkingSource);
+    return { value: config.thinking, ...(source ? { source } : {}) };
+  }
+  const configured = execution.thinking || execution.subagent?.thinking;
+  if (!configured) return {};
+  const fromRole = execution.subagent?.thinking === configured;
+  return { configured: { value: configured, source: fromRole ? "Role configuration" : "Set by caller" } };
 }

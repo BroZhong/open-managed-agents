@@ -114,6 +114,19 @@ it("offers inherited, built-in and tenant Provider models and hands the chosen r
   expect(onSave).toHaveBeenCalledWith({ name: "reviewer", description: "Reviews a draft plan", model: "gateway/vendor/model", thinking: "high", system: "" });
 });
 
+it("saves a built-in catalog model chosen for a role", async () => {
+  const { onSave, request } = mount();
+  fireEvent.click(screen.getByLabelText("Model"));
+  fireEvent.click(screen.getByRole("button", { name: "GLM-5.3" }));
+  fireEvent.change(screen.getByLabelText("Role name"), { target: { value: "reviewer" } });
+  fireEvent.change(screen.getByLabelText("Description"), { target: { value: "Reviews a draft plan" } });
+  expect(request.mock.calls.map(([url]) => url)).toContain("http://localhost:3000/v1/model-thinking-options?model=bigmodel%2Fglm-5.3");
+  await screen.findByRole("slider", { name: "思考强度" });
+  fireEvent.click(screen.getByRole("button", { name: "Save role" }));
+  await waitFor(() => expect(onSave).toHaveBeenCalledOnce());
+  expect(onSave).toHaveBeenCalledWith({ name: "reviewer", description: "Reviews a draft plan", model: "bigmodel/glm-5.3", thinking: undefined, system: "" });
+});
+
 it("warns that an inherited model makes the thinking level depend on the main Agent's model", async () => {
   mount({ draft: draft({ thinking: "high" }) });
   expect(await screen.findByText(/If the main Agent later switches to a model that does not support this thinking level, delegated runs will fail with an explicit error\./)).toBeTruthy();

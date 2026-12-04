@@ -33,7 +33,7 @@ import type {
   UserMessage,
   SkillDescriptor,
 } from "@open-managed-agents/adapter-core";
-import { DelegationCoordinator, outcomeFromEvents, isTerminalExecution, type DelegationRun } from "./delegation-coordinator.js";
+import { DelegationCoordinator, outcomeFromEvents, isTerminalExecution, type DelegationRun, type SubagentModelCapabilities } from "./delegation-coordinator.js";
 import { TurnJournal, type JournalEvent } from "./turn-journal.js";
 import { InFlightCalls } from "./in-flight-calls.js";
 import { danglingToolCalls, planResume, type DanglingToolCall, type RecoveryError, type ResumeFacts, type Takeover } from "./plan-resume.js";
@@ -182,11 +182,9 @@ export interface SessionRouterDeps {
   /**
    * Read-only capability check of a delegation's target model and thinking
    * level (#362), run before the execution is accepted: a refusal creates no
-   * Child Session and takes no admission place. The Adapter's final gate
-   * remains the backstop. Absent ⇒ no preflight.
+   * Child Session and takes no admission place.
    */
-  subagentModelCapabilities?: (input: { tenantId: string; model: string; thinking?: string }) =>
-    Promise<{ ok: true } | { ok: false; error: string }>;
+  subagentModelCapabilities?: SubagentModelCapabilities;
   eventLogStore: EventLogStore;
   pendingEventStore: PendingEventStore;
   sessionStore: SessionStore;

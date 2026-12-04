@@ -54,7 +54,7 @@ export function delegationRoutes(deps: DelegationRouteDeps) {
       const page = executions.slice(0, limit);
       const source = session.delegation;
       // One read for the page's frozen role snapshots, which the documents carry.
-      const subagents = await deps.delegationStore.childSubagents?.(tenantId, page.map((execution) => execution.childId)) ?? {};
+      const subagents = await deps.delegationStore.childSubagents(tenantId, page.map((execution) => execution.childId));
       return c.json({
         data: page.map((execution) => publicExecution(execution, subagents[execution.childId])), has_more: executions.length > limit,
         next_cursor: executions.length > limit ? page.at(-1)?.id : undefined,
