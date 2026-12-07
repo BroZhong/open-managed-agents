@@ -15,7 +15,7 @@ function response(overrides = {}) {
         endpointFailed: 0,
         endpointIgnored: 0,
         schemaCreated: 0,
-        schemaUpdated: 69,
+        schemaUpdated: 72,
         schemaFailed: 0,
         schemaIgnored: 0,
         endpointFolderFailed: 0,
@@ -49,10 +49,10 @@ test("accepts complete overwrite counters for the generated contract", () => {
     endpointUpdated: 82,
     endpointIgnored: 0,
     schemaCreated: 0,
-    schemaUpdated: 69,
+    schemaUpdated: 72,
     schemaIgnored: 0,
     expectedEndpoints: 82,
-    expectedSchemas: 69,
+    expectedSchemas: 72,
   });
 });
 
@@ -65,7 +65,7 @@ test("accepts a first import that creates every resource", () => {
       response({
         endpointCreated: 82,
         endpointUpdated: 0,
-        schemaCreated: 69,
+        schemaCreated: 72,
         schemaUpdated: 0,
       }),
     ),
@@ -73,11 +73,11 @@ test("accepts a first import that creates every resource", () => {
       endpointCreated: 82,
       endpointUpdated: 0,
       endpointIgnored: 0,
-      schemaCreated: 69,
+      schemaCreated: 72,
       schemaUpdated: 0,
       schemaIgnored: 0,
       expectedEndpoints: 82,
-      expectedSchemas: 69,
+      expectedSchemas: 72,
     },
   );
 });
@@ -126,8 +126,8 @@ test("rejects failed resources and impossible counter totals", () => {
     /processed 83 endpoints instead of 82/i,
   );
   assert.throws(
-    () => validateImportResponse(document, response({ schemaUpdated: 70 })),
-    /processed 70 schemas instead of 69/i,
+    () => validateImportResponse(document, response({ schemaUpdated: 73 })),
+    /processed 73 schemas instead of 72/i,
   );
   assert.throws(
     () => validateImportResponse(document, response({ securitySchemeFailed: 1 })),
