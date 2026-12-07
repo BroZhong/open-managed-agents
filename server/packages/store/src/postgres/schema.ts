@@ -45,6 +45,8 @@ CREATE TABLE IF NOT EXISTS ${s}.agents (
 ALTER TABLE ${s}.agents ADD COLUMN IF NOT EXISTS thinking TEXT;
 -- The Environment (ADR-0024) the Agent's new Sessions run in; NULL: none.
 ALTER TABLE ${s}.agents ADD COLUMN IF NOT EXISTS environment_id TEXT;
+-- The Agent's named subagent roles (#362); NULL: none configured.
+ALTER TABLE ${s}.agents ADD COLUMN IF NOT EXISTS subagents JSONB;
 CREATE INDEX IF NOT EXISTS agents_tenant_id_idx ON ${s}.agents (tenant_id, id);
 
 CREATE TABLE IF NOT EXISTS ${s}.loops (

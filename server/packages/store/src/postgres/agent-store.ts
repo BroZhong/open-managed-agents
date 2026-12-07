@@ -1,9 +1,11 @@
 import { nanoid } from "nanoid";
 import type { Pool } from "./connection.js";
-import type { AgentStore, AgentStoreCreateInput, AgentStoreListOpts, AgentStoreUpdateInput } from "../interfaces/agent-store.js";
+import type { AgentStore, AgentStoreCreateInput, AgentStoreListOpts, AgentStoreUpdateInput, AgentStoreUpdateOptions } from "../interfaces/agent-store.js";
+import { AgentConflictError } from "../errors.js";
 import type { Agent, PaginatedResult } from "../types.js";
 
-interface AgentRow {
+/** A row of `agents`; shared with the stores that read an Agent outside the Agent store (the Loop store). */
+export interface AgentRow {
   id: string;
   tenant_id: string;
   name: string;
@@ -16,12 +18,13 @@ interface AgentRow {
   mcp_servers: Agent["mcpServers"] | null;
   skills: Agent["skills"] | null;
   sandbox: Agent["sandbox"] | null;
+  subagents: Agent["subagents"] | null;
   environment_id: string | null;
   created_at: Date;
   updated_at: Date;
 }
 
-function rowToAgent(row: AgentRow): Agent {
+export function rowToAgent(row: AgentRow): Agent {
   return {
     id: row.id,
     tenantId: row.tenant_id,
@@ -35,6 +38,7 @@ function rowToAgent(row: AgentRow): Agent {
     mcpServers: row.mcp_servers ?? undefined,
     skills: row.skills ?? undefined,
     sandbox: row.sandbox ?? undefined,
+    subagents: row.subagents ?? undefined,
     environmentId: row.environment_id ?? undefined,
     createdAt: new Date(row.created_at),
     updatedAt: new Date(row.updated_at),
@@ -52,8 +56,8 @@ export class PgAgentStore implements AgentStore {
     const now = new Date();
     const id = `agent_${nanoid()}`;
     const { rows } = await this.pool.query<AgentRow>(
-      `INSERT INTO agents (id, tenant_id, name, description, model, thinking, system, runtime, tools, mcp_servers, skills, sandbox, environment_id, created_at, updated_at)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
+      `INSERT INTO agents (id, tenant_id, name, description, model, thinking, system, runtime, tools, mcp_servers, skills, sandbox, subagents, environment_id, created_at, updated_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
        RETURNING *`,
       [
         id,
@@ -68,6 +72,7 @@ export class PgAgentStore implements AgentStore {
         toJson(input.mcpServers),
         toJson(input.skills),
         toJson(input.sandbox),
+        toJson(input.subagents),
         input.environmentId ?? null,
         now,
         now,
@@ -100,7 +105,7 @@ export class PgAgentStore implements AgentStore {
     return { data, hasMore };
   }
 
-  async update(id: string, input: AgentStoreUpdateInput): Promise<Agent | null> {
+  async update(id: string, input: AgentStoreUpdateInput, options: AgentStoreUpdateOptions = {}): Promise<Agent | null> {
     const sets: string[] = [];
     const params: unknown[] = [];
     const addSet = (col: string, value: unknown, json = false) => {
@@ -118,16 +123,34 @@ export class PgAgentStore implements AgentStore {
     if (input.mcpServers !== undefined) addSet("mcp_servers", input.mcpServers, true);
     if (input.skills !== undefined) addSet("skills", input.skills, true);
     if (input.sandbox !== undefined) addSet("sandbox", input.sandbox, true);
+    if (input.subagents !== undefined) addSet("subagents", input.subagents, true);
     if (input.environmentId !== undefined) addSet("environment_id", input.environmentId);
 
-    addSet("updated_at", new Date());
+    // updated_at is the Agent's version for `expectedUpdatedAt`, so every
+    // write moves it forward, even within one millisecond or on a Host whose
+    // clock lags the last writer's.
+    params.push(new Date());
+    sets.push(`updated_at = CASE WHEN $${params.length}::timestamptz > updated_at THEN $${params.length}::timestamptz ELSE updated_at + interval '1 millisecond' END`);
 
+    // The precondition is part of the one UPDATE, so no read-then-write
+    // window can let a stale editor overwrite a newer version.
     params.push(id);
+    let where = `id = $${params.length}`;
+    const expected = options.expectedUpdatedAt;
+    if (expected !== undefined) {
+      params.push(expected);
+      where += ` AND date_trunc('milliseconds', updated_at) = date_trunc('milliseconds', $${params.length}::timestamptz)`;
+    }
     const { rows } = await this.pool.query<AgentRow>(
-      `UPDATE agents SET ${sets.join(", ")} WHERE id = $${params.length} RETURNING *`,
+      `UPDATE agents SET ${sets.join(", ")} WHERE ${where} RETURNING *`,
       params,
     );
-    return rows[0] ? rowToAgent(rows[0]) : null;
+    if (rows[0]) return rowToAgent(rows[0]);
+    if (expected === undefined) return null;
+    // The precondition matched nothing: the Agent is gone or another edit won.
+    const current = await this.getById(id);
+    if (!current) return null;
+    throw new AgentConflictError(id, expected, current.updatedAt);
   }
 
   async delete(id: string): Promise<boolean> {

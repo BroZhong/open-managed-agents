@@ -2,6 +2,7 @@ import { describe, it, expect } from "vitest";
 import type { AgentSessionEvent } from "@earendil-works/pi-coding-agent";
 import {
   buildManagedMcpPromptSection,
+  buildResourceLoaderOptions,
   PiAgentAdapter,
 } from "../src/pi-agent-adapter.js";
 import type {
@@ -1215,6 +1216,41 @@ describe("PiAgentAdapter (SDK)", () => {
         "/tmp/skills/a",
         "/tmp/skills/b",
       ]);
+    });
+
+    it("orders a top-level Session's prompt: system, Agent Files, Workspace constraints, managed MCP", () => {
+      const opts = buildResourceLoaderOptions({
+        model: "m",
+        system: "BASE",
+        appendSystemPrompt: ["IDENTITY", "SOUL", "WORKSPACE"],
+        mcpServers: [{ name: "session-data", command: "node", args: [] }],
+      });
+      expect(opts.appendSystemPrompt).toEqual([
+        "BASE",
+        "IDENTITY",
+        "SOUL",
+        "WORKSPACE",
+        expect.stringMatching(/^<managed_mcp>/),
+      ]);
+    });
+
+    it("orders a Child Session's prompt: fixed base instructions, Workspace constraints, no parent system", async () => {
+      let opts: SessionFactoryArgs["resourceLoaderOptions"] | undefined;
+      const adapter = new PiAgentAdapter({
+        _sessionFactory: fakeFactory(
+          [assistantStart, assistantEnd(1, 1)],
+          (args) => {
+            opts = args.resourceLoaderOptions;
+          },
+        ),
+      });
+      // The Host hands a Child Session no Agent system and no Agent Files, and
+      // no MCP servers: its appendSystemPrompt starts with the sub-task text.
+      const input = makeInput("hi");
+      input.agent.system = "";
+      input.agent.appendSystemPrompt = ["SUBAGENT-BASE", "WORKSPACE"];
+      await runWithJournal(adapter, input);
+      expect(opts?.appendSystemPrompt).toEqual(["SUBAGENT-BASE", "WORKSPACE"]);
     });
 
     it("drops empty/whitespace system so no blank instruction block is injected", async () => {

@@ -573,6 +573,17 @@ Workspace files remain available independently of that status.
 records that Turn's model and thinking. With the complete event log, this lets a
 replacement Host continue that same Turn; a non-wait tool with an uncertain
 outcome is reported and not replayed.
+
+Named subagent roles (#362) release in this order: first migration
+`0033_agent_subagents.sql` (test schema first, with
+`deploy/scripts/migration-for-env.mjs`), then the API and Runner images, then
+the console. The migration only adds the nullable `agents.subagents` column, so
+an earlier API image ignores it and an earlier Agent needs no change; a new
+Role's fixed model and thinking level are checked by the Runner before a Child
+Session is accepted, and an `Agent` call naming a role the Agent no longer
+lists fails as a tool error. Existing Child Sessions keep the role frozen on
+their `DelegationOrigin`, so this release does not need their rows touched.
+
 `subagent.result` is a visible result notification. Only
 `subagent.result_claimed` enters the model's history. An accepted Interrupt is
 reported as `requested`; the canonical aborted Turn confirms actual stopping.

@@ -92,6 +92,23 @@ export class SandboxBindingChanged extends Error {
   }
 }
 
+/**
+ * An update with an `expectedUpdatedAt` precondition lost: the row's
+ * `updatedAt` is no longer the version the edit was based on, so nothing was
+ * written. The API maps this to 409.
+ */
+export class AgentConflictError extends Error {
+  readonly code = "agent_conflict";
+  constructor(
+    readonly agentId: string,
+    readonly expectedUpdatedAt: Date,
+    readonly actualUpdatedAt: Date,
+  ) {
+    super(`Agent ${agentId} changed since it was read: expected updatedAt ${expectedUpdatedAt.toISOString()}, found ${actualUpdatedAt.toISOString()}. Reload it and retry.`);
+    this.name = "AgentConflictError";
+  }
+}
+
 /** The owner already has an Environment of this name that is not deleted; the API maps this to 409. */
 export class EnvironmentNameConflictError extends Error {
   readonly code = "environment_name_conflict";

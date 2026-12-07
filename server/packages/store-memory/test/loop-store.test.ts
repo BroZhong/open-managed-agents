@@ -232,6 +232,19 @@ describe("InMemoryLoopStore", () => {
     expect((await pending.peek(scheduled.session.id))?.apiKeyId).toBeUndefined();
   });
 
+  it("keeps the Agent's thinking and subagent roles in the Loop Session snapshot (#362, ADR-0007)", async () => {
+    const agents = new InMemoryAgentStore();
+    const sessions = new InMemorySessionStore();
+    const loops = new InMemoryLoopStore(agents, sessions, new InMemoryWorkspaceMetadataStore(), new InMemoryPendingEventStore());
+    const roles = [{ name: "researcher", description: "Finds sources", system: "Cite every claim." }];
+    const agent = await agents.create({ tenantId: "t", name: "A", model: "m", system: "s", runtime: "pi-agent", thinking: "medium", subagents: roles });
+    await loops.create({ tenantId: "t", agentId: agent.id, name: "Review", prompt: "Review.", intervalMinutes: 5,
+      enabled: true, now: new Date("2026-07-14T00:00:00.000Z") });
+    const [dispatched] = await loops.dispatchDue(new Date("2026-07-14T00:05:00.000Z"), 1);
+    await agents.update(agent.id, { thinking: "low", subagents: [] });
+    expect((await sessions.getById(dispatched.session.id))?.agent).toMatchObject({ thinking: "medium", subagents: roles });
+  });
+
   it("runs each Loop Session in its Agent's Environment as of the trigger (ADR-0024)", async () => {
     const agents = new InMemoryAgentStore();
     const sessions = new InMemorySessionStore();

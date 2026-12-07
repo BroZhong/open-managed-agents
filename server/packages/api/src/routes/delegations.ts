@@ -1,4 +1,4 @@
-import type { DelegationExecution, DelegationStore, EventLogStore, SessionStore } from "@oma-server/store";
+import type { DelegationExecution, DelegationStore, EventLogStore, SessionStore, SubagentSnapshot } from "@oma-server/store";
 import { presentEventPage } from "@oma-server/store";
 import type { TurnStreamStore } from "@oma-server/redis";
 import type { TenantContext } from "../types.js";
@@ -8,14 +8,20 @@ import { EMPTY_TOKEN_USAGE, tokenUsageToWire } from "../lib/token-usage.js";
 
 type Env = { Variables: { tenant: TenantContext } };
 export interface DelegationRouteDeps {
-  delegationStore: Pick<DelegationStore, "getChild" | "getExecution" | "listExecutions" | "listCommands">;
+  delegationStore: Pick<DelegationStore, "getChild" | "getExecution" | "listExecutions" | "listCommands" | "childSubagents">;
   sessionStore: SessionStore;
   eventLogStore: EventLogStore;
   turnStreamStore?: TurnStreamStore;
 }
 
-/** Coordination leases and billing credentials are Host-private. */
-function publicExecution(execution: DelegationExecution) {
+/**
+ * Coordination leases and billing credentials are Host-private. The role a
+ * Child Session was created with is read from that Child Session's own frozen
+ * `DelegationOrigin` (#362), never from the Agent's current roles, so an edit
+ * after the fact cannot rewrite history. `undefined` for `general-purpose` and
+ * for records that predate named roles.
+ */
+function publicExecution(execution: DelegationExecution, subagent?: SubagentSnapshot) {
   const config = execution.effectiveConfig;
   return {
     id: execution.id, childId: execution.childId,
@@ -23,6 +29,7 @@ function publicExecution(execution: DelegationExecution) {
     callerToolUseId: execution.callerToolUseId,
     prompt: execution.prompt, mode: execution.mode, status: execution.status,
     turnId: execution.turnId, model: execution.model, thinking: execution.thinking,
+    subagentType: execution.subagentType, subagent,
     maxSteps: execution.maxSteps,
     effectiveConfig: config ? Object.fromEntries(["model", "thinking", "maxSteps", "modelSource", "thinkingSource"].filter((key) => config[key] !== undefined).map((key) => [key, config[key]])) : undefined,
     result: execution.result,
@@ -46,10 +53,12 @@ export function delegationRoutes(deps: DelegationRouteDeps) {
       });
       const page = executions.slice(0, limit);
       const source = session.delegation;
+      // One read for the page's frozen role snapshots, which the documents carry.
+      const subagents = await deps.delegationStore.childSubagents(tenantId, page.map((execution) => execution.childId));
       return c.json({
-        data: page.map(publicExecution), has_more: executions.length > limit,
+        data: page.map((execution) => publicExecution(execution, subagents[execution.childId])), has_more: executions.length > limit,
         next_cursor: executions.length > limit ? page.at(-1)?.id : undefined,
-        ...(origin && source ? { origin: { parentSessionId: source.parentSessionId, parentTurnId: source.parentTurnId, parentToolUseId: source.parentToolUseId } } : {}),
+        ...(origin && source ? { origin: { parentSessionId: source.parentSessionId, parentTurnId: source.parentTurnId, parentToolUseId: source.parentToolUseId, subagent: source.subagent } } : {}),
       });
     });
   }
@@ -84,7 +93,7 @@ export function delegationRoutes(deps: DelegationRouteDeps) {
       deps.delegationStore.listCommands(execution.id),
     ]);
     return c.json({
-      execution: { ...publicExecution(execution), commands: commands.map((command) => ({
+      execution: { ...publicExecution(execution, child.delegation?.subagent), commands: commands.map((command) => ({
         id: command.id, executionId: command.executionId, kind: command.kind,
         message: command.message, status: command.status, createdAt: command.createdAt,
         appliedEventSeq: command.appliedEventSeq, callerSessionId: command.callerSessionId,

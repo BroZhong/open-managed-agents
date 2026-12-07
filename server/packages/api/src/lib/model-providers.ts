@@ -245,6 +245,25 @@ export class ModelProviderService {
     }
   }
 
+  /**
+   * The thinking levels a model natively supports (#362): the raw list, never
+   * the display `choices`, which fold equivalent provider efforts and would
+   * reject a level the model accepts. Read-only: a custom provider is read from
+   * this Tenant's stored metadata, without decrypting its key or calling out.
+   */
+  async supportedThinkingLevels(tenantId: string, model: string): Promise<string[]> {
+    const providerId = model.split("/")[0];
+    if (!providerId.startsWith("custom-")) {
+      const { managedThinkingLevels } = await import("@open-managed-agents/adapter-pi-agent");
+      return managedThinkingLevels(model);
+    }
+    const record = await this.store.get(tenantId, providerId);
+    if (!record) throw new ProviderError(404, { message: "Model provider not found" });
+    const { encryptedApiKey: _key, tenantId: _tenant, testedAt: _tested, ...definition } = record;
+    const { customThinkingLevels } = await import("@open-managed-agents/adapter-pi-agent");
+    return customThinkingLevels(model, definition);
+  }
+
   configureRuntime(
     sessions: SessionStore,
   ): NonNullable<PiAgentAdapterOptions["configureModelRuntime"]> {

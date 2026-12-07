@@ -11,6 +11,7 @@ export function DelegationSources({ sessionId, origin = false }: { sessionId: st
   return <section className="max-h-56 shrink-0 space-y-2 overflow-auto border-b border-[var(--color-border)] px-6 py-3 text-xs" aria-label={origin ? "Child Session origin" : "Delegated executions"}>
     <strong>{origin ? "Child Session · execution history" : "Delegated executions"}</strong>
     {source && <p>Created from <Link className="underline" to={`/sessions/${encodeURIComponent(source.parentSessionId)}#tool-${encodeURIComponent(source.parentToolUseId)}`}>{source.parentSessionId}</Link> · Turn {source.parentTurnId} · Tool {source.parentToolUseId}</p>}
+    {source?.subagent && <p>{`Role ${source.subagent.name} · the configuration frozen when this Child Session was created`}</p>}
     {executions.map((execution) => <div key={execution.id} className="flex flex-wrap gap-2">
       <Link className="underline" to={executionLink(execution)}>{execution.prompt}</Link><span>{execution.mode} · {execution.status}</span>
       {origin && <Link className="underline" to={`/sessions/${encodeURIComponent(execution.callerSessionId)}#tool-${encodeURIComponent(execution.callerToolUseId)}`}>Source: Turn {execution.callerTurnId} · Tool {execution.callerToolUseId}</Link>}

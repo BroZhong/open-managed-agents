@@ -1,5 +1,5 @@
 import { z } from "@hono/zod-openapi";
-import { RUNTIMES } from "@oma-server/store";
+import { RUNTIMES, THINKING_LEVELS } from "@oma-server/store";
 
 export const DateTimeSchema = z.iso.datetime().openapi({
   description: "ISO 8601 timestamp",
@@ -72,6 +72,53 @@ export const AgentSandboxConfigSchema = z
     description: "Whether the Agent's Turns run in a Sandbox. What the Sandbox runs is the Agent's Environment (environmentId): sandbox.image and sandbox.env were removed and are refused with 400 sandbox_image_removed / sandbox_env_removed.",
   });
 
+export const AgentSubagentSchema = z
+  .object({
+    name: z.string().openapi({ example: "researcher", description: "The role's identifier, used as the Agent tool's subagent_type." }),
+    description: z.string().openapi({ description: "What the role is for; shown to the main Session when it discovers roles." }),
+    model: z.string().optional().openapi({ description: "The role's fixed model; absent inherits the calling parent Turn's model." }),
+    thinking: z.enum(THINKING_LEVELS).optional().openapi({ description: "The role's fixed thinking level; absent applies no role override." }),
+    system: z.string().optional().openapi({ description: "The role's own system instructions; the parent Agent's instructions are never joined with it." }),
+  })
+  .openapi("AgentSubagent", {
+    description: "A named role configured on an Agent. Unset optional fields are omitted; the array is always present, empty when the Agent has no roles.",
+  });
+
+export const AgentSubagentInputSchema = z
+  .object({
+    name: z
+      .string({ error: "name is required" })
+      .regex(/^[a-z][a-z0-9_-]{0,63}$/, { error: "name must match ^[a-z][a-z0-9_-]{0,63}$ and may not be general-purpose" })
+      .openapi({ example: "researcher", description: "Unique within the Agent; `general-purpose` is reserved for the built-in role." }),
+    description: z
+      .string({ error: "description is required" })
+      .trim()
+      .min(1, { error: "description is required" })
+      .max(300, { error: "description must be at most 300 characters" })
+      .openapi({ description: "Trimmed, non-empty; all roles' descriptions may total at most 8000 characters." }),
+    model: z
+      .string()
+      .trim()
+      .min(1, { error: "model must be a non-empty string or null" })
+      .max(500, { error: "model must be at most 500 characters" })
+      .nullable()
+      .optional()
+      .openapi({ description: "A built-in catalog or tenant Model Provider model. null/omitted inherits the calling parent Turn's model." }),
+    thinking: z.enum(THINKING_LEVELS).nullable().optional().openapi({
+      description: "The role's thinking level; only the enum is checked when saving (no Runner call). null/omitted applies no role override.",
+    }),
+    system: z
+      .string()
+      .max(50_000, { error: "system must be at most 50000 characters" })
+      .nullable()
+      .optional()
+      .openapi({ description: "The role's own system instructions. null/omitted/whitespace-only means none." }),
+  })
+  .strict()
+  .openapi("AgentSubagentInput", {
+    description: "A named role. Unknown fields are refused (400).",
+  });
+
 export const AgentSchema = z
   .object({
     id: z.string().openapi({ example: "agent_abc123" }),
@@ -79,13 +126,16 @@ export const AgentSchema = z
     name: z.string(),
     description: z.string().optional(),
     model: z.string(),
-    thinking: z.enum(["off", "minimal", "low", "medium", "high", "xhigh", "max"]).nullable().optional(),
+    thinking: z.enum(THINKING_LEVELS).nullable().optional(),
     system: z.string(),
     runtime: RuntimeSchema,
     tools: z.array(ToolConfigSchema).optional(),
     mcpServers: z.array(ManagedMcpServerRefSchema).optional(),
     skills: z.array(z.string()).optional(),
     sandbox: AgentSandboxConfigSchema.optional(),
+    subagents: z.array(AgentSubagentSchema).openapi({
+      description: "The Agent's named roles; always present, [] when it has none.",
+    }),
     environmentId: z.string().optional().openapi({
       example: "env_video_production",
       description: "The Environment the Agent's new Sessions run in unless a Session names another. Every Sandboxed Agent has one; absent only for an Agent without a Sandbox.",
@@ -106,7 +156,7 @@ export const CreateAgentInputSchema = z
     model: z
       .string({ error: "model is required" })
       .min(1, { error: "model is required" }),
-    thinking: z.enum(["off", "minimal", "low", "medium", "high", "xhigh", "max"]).nullable().optional(),
+    thinking: z.enum(THINKING_LEVELS).nullable().optional(),
     system: z
       .string({ error: "system is required" })
       .min(1, { error: "system is required" }),
@@ -128,6 +178,13 @@ export const CreateAgentInputSchema = z
       .array(z.string(), { error: "skills must be an array" })
       .optional(),
     sandbox: AgentSandboxConfigSchema.optional(),
+    subagents: z
+      .array(AgentSubagentInputSchema, { error: "subagents must be an array" })
+      .max(32, { error: "subagents may contain at most 32 roles" })
+      .optional()
+      .openapi({
+        description: "The Agent's named roles, at most 32. Creating without them makes an Agent with none; an update that omits them keeps the stored roles, and [] clears them.",
+      }),
     environmentId: z
       .string({ error: "environmentId must be an Environment id or null" })
       .min(1, { error: "environmentId must be an Environment id or null" })
@@ -139,8 +196,11 @@ export const CreateAgentInputSchema = z
   })
   .openapi("CreateAgentInput");
 
-export const UpdateAgentInputSchema =
-  CreateAgentInputSchema.partial().openapi("UpdateAgentInput");
+export const UpdateAgentInputSchema = CreateAgentInputSchema.extend({
+  expectedUpdatedAt: DateTimeSchema.optional().openapi({
+    description: "Optimistic concurrency: apply the update only if the Agent's updatedAt still equals this ISO 8601 timestamp (compared at millisecond precision). Otherwise nothing is written and the request fails with 409 agent_conflict. Omitted keeps the unconditional behaviour.",
+  }),
+}).partial().openapi("UpdateAgentInput");
 
 export const AgentListSchema = z
   .object({
@@ -349,7 +409,9 @@ export const SessionSchema = z
     agentId: z.string(),
     status: SessionStatusSchema,
     title: z.string().optional(),
-    agent: AgentSchema,
+    agent: AgentSchema.openapi({
+      description: "The Agent as of the Session's creation. Only a Loop Session's copy keeps the Agent's subagents (as of its trigger); any other Session shows [] there and uses the Agent's current roles each Turn.",
+    }),
     workspaceId: z.string(),
     environment: SessionEnvironmentSchema.nullable().openapi({ description: "Null only for a Session created while its Agent ran without a Sandbox; a Sandbox it needs later runs in its Agent's Environment." }),
     loopId: z.string().optional(),
@@ -527,12 +589,29 @@ export const PathResultSchema = z
   .object({ path: z.string() })
   .openapi("PathResult");
 
-export const DelegationOriginSchema = z.object({ parentSessionId: z.string(), parentTurnId: z.string(), parentToolUseId: z.string() }).openapi("DelegationOrigin");
+export const SubagentSnapshotSchema = z.object({
+  name: z.string().openapi({ description: "Role name the Child Session was created with. Later edits, renames or deletions of the Agent's roles never change it." }),
+  model: z.string().optional().openapi({ description: "The role's fixed model, when it configured one; otherwise the child inherited the calling parent Turn model." }),
+  thinking: z.string().optional().openapi({ description: "The role's fixed thinking level, when it configured one." }),
+  system: z.string().optional().openapi({ description: "The role's own instructions, injected into this Child Session only." }),
+}).openapi("SubagentSnapshot");
+export const DelegationOriginSchema = z.object({ parentSessionId: z.string(), parentTurnId: z.string(), parentToolUseId: z.string(),
+  subagent: SubagentSnapshotSchema.optional().openapi({ description: "Frozen role of this Child Session; absent for general-purpose and for records created before named roles existed." }) }).openapi("DelegationOrigin");
 export const DelegationExecutionSchema = z.object({
   id: z.string(), childId: z.string(), callerSessionId: z.string(), callerTurnId: z.string(), callerToolUseId: z.string(),
   prompt: z.string(), mode: z.string(), status: z.string().openapi({ description: "Execution state; clients preserve unknown future states." }),
   turnId: z.string().optional(), model: z.string().optional(), thinking: z.string().optional(), maxSteps: z.number().int(),
-  effectiveConfig: z.object({ model: z.unknown().optional(), thinking: z.unknown().optional(), maxSteps: z.unknown().optional(), modelSource: z.unknown().optional(), thinkingSource: z.unknown().optional() }).optional(),
+  subagentType: z.string().optional().openapi({ description: "Role name, for query and display; absent for general-purpose and for records created before named roles existed. Always equals the frozen snapshot's name when both are present." }),
+  subagent: SubagentSnapshotSchema.optional().openapi({ description: "The role configuration frozen when this execution's Child Session was created, read from the Child Session itself — never the Agent's current roles." }),
+  effectiveConfig: z.object({
+    model: z.string().optional().openapi({ description: "The model the execution actually ran with." }),
+    modelSource: z.enum(["subagent", "parent", "override", "agent"]).optional().openapi({
+      description: "How the model was chosen. New records write \"subagent\" (the Child Session's frozen role) or \"parent\" (inherited from the calling parent Turn). \"override\" and \"agent\" appear only on records accepted before named roles existed." }),
+    thinking: z.string().optional().openapi({ description: "The thinking level the execution actually ran with. A caller's tool argument that a role's level replaced is never reported here." }),
+    thinkingSource: z.enum(["subagent", "override", "agent", "model_default", "model-default"]).optional().openapi({
+      description: "How the thinking level was chosen. New records write \"subagent\" (the Child Session's frozen role), \"override\" (the caller's tool argument), \"agent\" (the Agent's preference, adapted to the model) or \"model_default\". \"model-default\" is the legacy spelling found on older records and means the same as \"model_default\"." }),
+    maxSteps: z.number().int().optional(),
+  }).optional(),
   result: z.object({ status: z.string(), reason: z.string(), output: z.string(), trace: z.object({ sessionId: z.string(), turnId: z.string().optional(), afterSeq: z.number().optional() }) }).optional(),
   notificationStatus: z.string().optional(), createdAt: DateTimeSchema, updatedAt: DateTimeSchema,
   commands: z.array(z.object({ id: z.string(), executionId: z.string(), kind: z.string(), message: z.string(), status: z.string(), createdAt: DateTimeSchema, appliedEventSeq: z.number().optional(), callerSessionId: z.string(), callerTurnId: z.string(), callerToolUseId: z.string() })).optional(),

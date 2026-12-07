@@ -50,6 +50,21 @@ describe("createMemoryStores", () => {
       expect(await stores.agentStore.usesEnvironment("t1", "env_a")).toBe(false);
     });
 
+    it("keeps, replaces and clears subagent roles, refusing a stale expectedUpdatedAt like PostgreSQL (#362)", async () => {
+      const roles = [{ name: "researcher", description: "Finds sources", thinking: "high" as const }];
+      const agent = await stores.agentStore.create({ tenantId: "t1", name: "A", model: "m", system: "s", runtime: "mock", subagents: roles });
+      const read = await stores.agentStore.getById(agent.id);
+      const stale = new Date(read!.updatedAt);
+      const renamed = await stores.agentStore.update(agent.id, { name: "B" }, { expectedUpdatedAt: stale });
+      expect(renamed?.subagents).toEqual(roles);
+      // A second edit based on the same read loses, even within the same millisecond.
+      await expect(stores.agentStore.update(agent.id, { subagents: [] }, { expectedUpdatedAt: stale }))
+        .rejects.toMatchObject({ name: "AgentConflictError", code: "agent_conflict" });
+      expect((await stores.agentStore.getById(agent.id))?.subagents).toEqual(roles);
+      expect((await stores.agentStore.update(agent.id, { subagents: [] }))?.subagents).toEqual([]);
+      expect(await stores.agentStore.update("agent_missing", { name: "C" }, { expectedUpdatedAt: stale })).toBeNull();
+    });
+
     it("deletes an agent", async () => {
       const agent = await stores.agentStore.create({ tenantId: "t1", name: "A", model: "m", system: "s", runtime: "mock" });
       const deleted = await stores.agentStore.delete(agent.id);

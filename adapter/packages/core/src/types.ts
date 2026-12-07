@@ -77,6 +77,12 @@ export interface HostSubagentCapability {
   delegate(input: {
     prompt: string;
     resume?: string;
+    /**
+     * A named role of the calling Agent (`<available_subagents>`), or
+     * `general-purpose`. The Host resolves it: an unknown role on a new child
+     * is a tool error and creates nothing.
+     */
+    subagentType?: string;
     runInBackground: boolean;
     thinking?: string;
   }, context: SubagentCallContext): Promise<unknown>;
@@ -94,6 +100,13 @@ export interface AdapterExecution {
   /** Model loop steps, not OMA Turns. Children default to 30; maximum 1000. */
   maxModelSteps?: number;
   thinking?: string;
+  /**
+   * Why `thinking` is set: the Child Session's frozen role configuration
+   * (`subagent`) or the caller's tool argument (`override`, the default). The
+   * Adapter records it as the resolved level's source, so a role-pinned level
+   * is never reported as a caller override.
+   */
+  thinkingSource?: "subagent" | "override";
   /** Persist the actual configuration under the execution lease before starting Pi. */
   onResolved?(config: {
     model: string;

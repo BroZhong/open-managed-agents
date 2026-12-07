@@ -102,6 +102,17 @@ function createMemHarness(noAstCoverageCheck = false): PgTestHarness {
       impure: true,
       implementation: () => true,
     });
+    // Millisecond-precision `updated_at` comparison for the Agent's
+    // optimistic-concurrency update (#362); real PostgreSQL has this natively.
+    db.public.registerFunction({
+      name: "date_trunc",
+      args: [DataType.text, DataType.timestamptz],
+      returns: DataType.timestamptz,
+      implementation: (field: string, value: Date) => {
+        if (field !== "milliseconds") throw new Error(`Unsupported test date_trunc field: ${field}`);
+        return new Date(Math.trunc(value.getTime()));
+      },
+    });
     db.public.registerFunction({
       name: "to_char",
       args: [DataType.timestamptz, DataType.text],

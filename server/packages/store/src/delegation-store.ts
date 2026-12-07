@@ -3,7 +3,7 @@ import type { DelegationStore, DelegationExecution, DelegationAcceptInput, Deleg
 import type { SessionStore } from "./interfaces/session-store.js";
 import type { PendingEventStore, PendingEventFence } from "./interfaces/pending-event-store.js";
 import type { EventLogStoreAppendInput } from "./interfaces/event-log-store.js";
-import type { Session, StoredEvent } from "./types.js";
+import { GENERAL_PURPOSE_SUBAGENT, subagentRoleMismatch, subagentRoleName, subagentSnapshot as snapshotOf, withoutSubagents, type Session, type StoredEvent, type SubagentSnapshot } from "./types.js";
 import { DelegationLimitReached, PendingEventClaimLostError } from "./errors.js";
 
 export type DelegationTable = "executions" | "waits" | "commands" | "resource_uses";
@@ -156,25 +156,45 @@ export abstract class TransactionalDelegationStore implements DelegationStore {
       }
       if (unfinished >= input.maxConcurrent) throw new DelegationLimitReached(input.maxConcurrent);
       let child;
+      let role: SubagentSnapshot | undefined;
       if (input.resume) {
         if (!await this.accessible(tx, input.tenantId, input.callerSessionId, input.resume)) {
           throw new Error('Child Session not found or not accessible. To continue an existing child, pass the childId returned by a previous Agent call in this parent Session. To create a new child, omit resume entirely.');
         }
         child = await tx.sessions.getById(input.resume);
         if (!child || child.status === "terminated") throw new Error("Child Session terminated; cannot resume");
+        // The child's frozen role is the only source here (#362): a role edited,
+        // renamed or deleted since its creation never reaches a resume.
+        role = child.delegation?.subagent;
+        const frozen = subagentRoleName(role);
+        if (input.subagentType !== undefined && input.subagentType !== frozen) {
+          throw new Error(subagentRoleMismatch(frozen));
+        }
       } else {
+        role = input.subagent ? snapshotOf(input.subagent) : input.subagentType !== undefined ? { name: input.subagentType } : undefined;
+        // The built-in role is the absence of a role, never a named one.
+        if (role?.name === GENERAL_PURPOSE_SUBAGENT) role = undefined;
         await tx.assertWorkspaceNotDeleted(parent.tenantId, parent.workspaceId);
         // A Child Session runs in its parent's Environment, sharing its Sandbox binding (ADR-0024).
-        child = await tx.sessions.create({ tenantId: parent.tenantId, agentId: parent.agentId, agent: { ...parent.agent, model: input.parentModel }, workspaceId: parent.workspaceId,
+        // A Child Session's roles live on its own DelegationOrigin snapshot, so
+        // the Session's Agent copy never carries them (#362).
+        child = await tx.sessions.create({ tenantId: parent.tenantId, agentId: parent.agentId, agent: withoutSubagents({ ...parent.agent, model: role?.model ?? input.parentModel }), workspaceId: parent.workspaceId,
           environmentId: parent.environmentId,
-          delegation: { parentSessionId: parent.id, parentTurnId: input.callerTurnId, parentToolUseId: input.callerToolUseId, sandboxSessionId: input.sandboxSessionId } });
+          delegation: { parentSessionId: parent.id, parentTurnId: input.callerTurnId, parentToolUseId: input.callerToolUseId, sandboxSessionId: input.sandboxSessionId,
+            ...(role ? { subagent: role } : {}) } });
       }
+      // A named role's fixed model is used as it is, never the parent's; a role
+      // without one (and general-purpose) inherits the calling Turn's model on
+      // every acceptance, resume included. Its thinking level outranks the
+      // tool argument for the same reason.
+      const roleName = subagentRoleName(role);
+      const model = role?.model ?? input.parentModel;
       const previous = await tx.read<DelegationExecution>("executions", { childId: child.id });
       const sequence = previous.reduce((maximum, execution) => Math.max(maximum, execution.sequence ?? 0), 0) + 1;
       const id = `deleg_${nanoid()}`;
       const pending = await tx.pending.enqueue(child.id, { type: "delegation.input", data: { content: [{ type: "text", text: input.prompt }], source: "delegation", executionId: id }, sessionThreadId: "sthr_primary", apiKeyId: input.apiKeyId });
       const now = new Date().toISOString();
-      const execution: DelegationExecution = { ...callerFilter(input), id, sequence, childId: child.id, pendingEventId: pending.id, mode: input.mode, status: "queued", prompt: input.prompt, apiKeyId: input.apiKeyId, model: input.parentModel, modelSource: "parent", thinking: input.thinking, maxSteps: input.maxSteps, createdAt: now, updatedAt: now };
+      const execution: DelegationExecution = { ...callerFilter(input), ...(roleName !== GENERAL_PURPOSE_SUBAGENT ? { subagentType: roleName } : {}), id, sequence, childId: child.id, pendingEventId: pending.id, mode: input.mode, status: "queued", prompt: input.prompt, apiKeyId: input.apiKeyId, model, modelSource: role?.model ? "subagent" : "parent", thinking: role?.thinking ?? input.thinking, maxSteps: input.maxSteps, createdAt: now, updatedAt: now };
       await tx.put("executions", id, execution);
       if (input.mode === "sync") {
         const config = { model: input.parentModel, ...(input.parentThinking !== undefined ? { thinking: input.parentThinking } : {}) };
@@ -185,6 +205,16 @@ export abstract class TransactionalDelegationStore implements DelegationStore {
     });
   }
   getChild(tenantId: string, childId: string) { return this.transaction(null, async (tx) => { const child = await tx.sessions.getById(childId); return child?.tenantId === tenantId && child.delegation ? child : null; }); }
+  childSubagents(tenantId: string, childIds: readonly string[]) {
+    return this.transaction(null, async (tx) => {
+      const snapshots: Record<string, SubagentSnapshot> = {};
+      for (const id of new Set(childIds)) {
+        const child = await tx.sessions.getById(id);
+        if (child?.tenantId === tenantId && child.delegation?.subagent) snapshots[id] = child.delegation.subagent;
+      }
+      return snapshots;
+    });
+  }
   getExecution(tenantId: string, executionId: string) { return this.transaction(null, async (tx) => (await tx.read<DelegationExecution>("executions", { tenantId, id: executionId }))[0] ?? null); }
   listExecutions(tenantId: string, opts: { callerSessionId?: string; callerTurnId?: string; callerToolUseId?: string; childId?: string; limit?: number; afterId?: string }) {
     return this.transaction(null, async (tx) => {

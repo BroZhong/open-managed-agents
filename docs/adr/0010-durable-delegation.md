@@ -25,6 +25,30 @@ queueing; an accepted child starts as soon as it is claimed, so no execution
 holds or waits for a slot. Coordination transactions lock their Delegation
 Family (the parent Session and its Child Sessions) instead of one global row.
 
+#361 revises §2: a Child Session never receives its Agent's `system` or Agent
+Files. The Host injects a fixed, short `SUBAGENT_BASE_INSTRUCTIONS` instead,
+followed by the Workspace constraints and the equipped Skills' descriptions.
+This is an intentional breaking change: existing `general-purpose` children no
+longer see the parent Agent's identity, and take their business context from
+the delegation prompt or shared Skills.
+
+#362 revises §1 and §2 for named roles. An Agent may configure up to 32 named
+`subagents`; `Agent` selects one with `subagent_type`, and an unknown role on a
+new child is a tool error that creates nothing. A role may fix a model, a
+thinking level and its own instructions, so the Host — not the tool — decides
+them, exactly as it already decides the model and budget. The role is frozen
+onto the Child Session's `DelegationOrigin` in the acceptance transaction: later
+edits, renames or deletions of the Agent's roles never reach an existing child,
+whose `resume`, direct user input, queued start and Runner takeover all read the
+snapshot. A capability preflight runs before acceptance, so an unavailable role
+model or an unsupported level refuses the call without creating a Child Session
+or taking an admission place. A role's instructions join the child's prompt
+between `SUBAGENT_BASE_INSTRUCTIONS` and the Workspace constraints; its model
+and thinking are pinned as `modelSource`/`thinkingSource` `"subagent"`.
+`general-purpose` remains the default and keeps ADR-0010's inheritance rules.
+The parent Turn's wait configuration (`DelegationWait.config`) is untouched by
+any of this: a child's role never changes its caller's model or thinking.
+
 Accepted. Supersedes ADR-0006's plugin delegation, shared parent ToolExecutor,
 private usage bridge and parent-scoped child lifetime. Retains ADR-0002/0003's
 Host/Adapter boundary and ADR-0009's concurrent Workspace write semantics.
@@ -50,8 +74,13 @@ machinery as ordinary input, while preserving who accepted each operation.
 The Host owns `Agent`, `get_subagent_result` and `steer_subagent`. The Adapter
 receives bound capability objects per Turn; model arguments cannot supply a
 Tenant, calling Session, Turn or lease owner. There is no required business
-subtype. The supported optional subtype is `general-purpose`. `worktree`,
-`isolated` and unknown authority parameters are rejected.
+subtype. `subagent_type` names one of the calling Agent's configured roles, or
+`general-purpose` — the default — for one with no role (`worktree`, `isolated`
+and unknown authority parameters are still rejected). Only the names and
+descriptions of its own Agent's roles are visible to the main Session, and only
+as the Host-assembled `<available_subagents>` section; another Agent's roles,
+and every role's model, thinking level and instructions, are not reachable from
+a tool argument.
 
 A new delegation atomically creates a Child Session, its durable input and an
 execution association. The child belongs to the parent's Tenant and configured
@@ -91,10 +120,13 @@ holds its slot until it ends, also while its owner is lost (#252).
 Each accepted Delegation Input snapshots the calling parent Turn's resolved
 provider/model, including on resume, and pins it through queueing and recovery.
 The child constructs its own Pi session, ModelRuntime and per-Turn ToolExecutor
-using that model. The model cannot override it through tool arguments. No
-predefined subagent configuration exists yet; a future explicitly configured
-subagent model would require a separate Host-owned policy. Thinking overrides
-are validated and the effective configuration is recorded;
+using that model. The model cannot override it through tool arguments. A named role's
+configured model replaces that inheritance and is never silently replaced by
+the parent's; a role without one inherits on every acceptance, `resume`
+included. Role thinking outranks the tool's `thinking` argument, and both are
+validated against the target model's raw supported levels before the execution
+is accepted and again by the runtime. Thinking overrides are validated and the
+effective configuration is recorded, with its source;
 credentials and capability objects are not persisted. The default child budget
 is 500 model requests, assigned by the Host for each new or resumed execution.
 The parent cannot override the budget through tool arguments. Exhaustion returns
@@ -108,11 +140,28 @@ an unexecuted failed call; a later Turn does not replay them.
 Children expose only `bash`, `read`, `write`, `edit`, `ls`, `grep` and `find`, all
 through their own Sandbox executor. A missing executor fails closed. They do
 not inherit Web/MCP, Host-native tools, nested delegation, or ambient Skills.
-Host-selected system instructions and Skill descriptions may be inherited;
-Skill bodies are read from their Sandbox projections. The parent conversation
-is not copied by default. Each child's full Complete Events and usage belong
-to its child Turn and retain the initiating API key association. No second
-parent-side usage bridge duplicates that accounting.
+
+Children never inherit the Agent's `system` or Agent Files (`IDENTITY`, `SOUL`,
+`USER`, `MEMORY`). Both describe the parent Turn's orchestration role — split
+the work, call `Agent`, use MCP — which a child has no tools for, so inheriting
+them only sets conflicting role instructions and pollutes its context. Every
+Child Session instead gets the fixed Host constant
+`SUBAGENT_BASE_INSTRUCTIONS`: it executes a sub-task delegated by a parent
+Session, works only on that task and its follow-ups, cannot delegate further or
+reach the parent's MCP servers, and its final reply is the task result returned
+to the caller. When the child's frozen role configures its own
+instructions (#362) they follow `SUBAGENT_BASE_INSTRUCTIONS` directly; the
+prompt then adds the Workspace constraints when the Turn is sandboxed and the
+equipped Skills' descriptions; Skill bodies are read from their Sandbox
+projections. The order holds for every Child Turn — the first
+Delegation Input, `resume`, a direct user input and a Resumed Turn alike —
+because it is keyed on `session.delegation`, not on a
+Delegation Execution.
+Top-level Sessions, Loop Sessions included, keep `agent.system` → Agent Files
+→ Workspace constraints → managed MCP → equipped Skills unchanged. The parent
+conversation is not copied by default. Each child's full Complete Events and
+usage belong to its child Turn and retain the initiating API key association.
+No second parent-side usage bridge duplicates that accounting.
 
 ### 3. Stable Workspace and Sandbox binding
 

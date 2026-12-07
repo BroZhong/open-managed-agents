@@ -5,10 +5,12 @@ interface DialogProps {
   open: boolean
   onOpenChange: (open: boolean) => void
   ariaLabel?: string
+  /** Extra classes on the surface, e.g. a wider editing form. */
+  className?: string
   children: ReactNode
 }
 
-export function Dialog({ open, onOpenChange, ariaLabel, children }: DialogProps) {
+export function Dialog({ open, onOpenChange, ariaLabel, className, children }: DialogProps) {
   const handleEscape = useCallback(
     (e: KeyboardEvent) => {
       if (e.key === "Escape") onOpenChange(false)
@@ -36,7 +38,7 @@ export function Dialog({ open, onOpenChange, ariaLabel, children }: DialogProps)
         role="dialog"
         aria-modal="true"
         aria-label={ariaLabel}
-        className="dialog-surface relative z-50 w-full max-w-md rounded-2xl bg-white p-6 shadow-lg"
+        className={cn("dialog-surface relative z-50 w-full max-w-md rounded-2xl bg-white p-6 shadow-lg", className)}
       >
         {children}
       </div>

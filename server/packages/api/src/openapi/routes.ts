@@ -322,7 +322,7 @@ export const openApiRoutes: readonly RegisteredOpenApiRoute[] = [
       200: jsonResponse(AgentSchema, "Agent updated"),
       400: errorResponse("Invalid Agent configuration, a removed sandbox field (sandbox_image_removed, sandbox_env_removed), or no Environment for a Sandboxed Agent (environment_required)"),
       404: errorResponse("Agent not found, or Environment not found (environment_not_found)"),
-      409: errorResponse("The Environment, or the default video-production, has never built successfully (environment_not_ready)"),
+      409: errorResponse("expectedUpdatedAt is not the Agent's current updatedAt, so nothing was written (agent_conflict), or the Environment, or the default video-production, has never built successfully (environment_not_ready)"),
     },
   }),
   protectedRoute({

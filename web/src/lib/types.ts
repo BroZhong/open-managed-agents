@@ -150,3 +150,44 @@ export type TypedSessionEvent =
   | SessionTurnAbortedEvent
   | SessionErrorEvent
   | SpanModelRequestEndEvent;
+
+/**
+ * A thinking intensity the Pi runtime accepts — the same enum the Agent, a
+ * Session override and a subagent role all name.
+ */
+export type ThinkingLevel =
+  | "off"
+  | "minimal"
+  | "low"
+  | "medium"
+  | "high"
+  | "xhigh"
+  | "max";
+
+/**
+ * One named role an Agent can delegate to through its `Agent` tool (#362).
+ * Roles belong to the Agent's configuration; they are not top-level Agents.
+ */
+export interface AgentSubagent {
+  /** Role identifier, unique within the Agent. */
+  name: string;
+  /** Purpose text, shown only so the main session can discover the role. */
+  description: string;
+  /** A catalog or tenant Model Provider model; absent inherits the calling parent Turn model. */
+  model?: string;
+  /** Absent means no role override; the caller's request or the Agent/model default applies. */
+  thinking?: ThinkingLevel;
+  /** Role-only system instructions; never merged with the Agent's system or Agent Files. */
+  system?: string;
+}
+
+/**
+ * The role configuration frozen onto a Child Session when it was created. It is
+ * authoritative for that Child forever, whatever the Agent's roles say now.
+ */
+export interface SubagentSnapshot {
+  name: string;
+  model?: string;
+  thinking?: ThinkingLevel;
+  system?: string;
+}

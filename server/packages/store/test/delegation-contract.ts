@@ -59,6 +59,19 @@ export function delegationContract(name: string, create: () => Promise<Delegatio
       const plain = await stores.delegationStore.accept(input, parentFence);
       expect((await stores.sessionStore.getById(plain.childId))?.environmentId).toBeUndefined();
     });
+    it("does not copy the parent snapshot's subagent roles into a Child Session (#362)", async () => {
+      // A Loop Session keeps the roles of its trigger; its child must not.
+      const agent = await stores.agentStore.create({ tenantId: "tenant-a", name: "Roles", model: "model", system: "system", runtime: "pi", subagents: [{ name: "researcher", description: "Finds sources" }] });
+      const parent = await stores.sessionStore.create({ tenantId: "tenant-a", agentId: agent.id, agent: { ...agent }, workspaceId: "shared-workspace" });
+      await stores.pendingEventStore.enqueue(parent.id, { type: "user.message", data: { content: [{ type: "text", text: "parent" }] }, sessionThreadId: "sthr_primary" });
+      const claim = await stores.pendingEventStore.claim!(parent.id, "roles-owner", 60_000);
+      const fence = { eventId: claim!.event.id, ownerId: claim!.ownerId, generation: claim!.generation };
+      const child = await stores.delegationStore.accept({ ...input, callerSessionId: parent.id, sandboxSessionId: parent.id }, fence);
+      const snapshot = (await stores.sessionStore.getById(child.childId))!.agent;
+      expect("subagents" in snapshot).toBe(false);
+      expect(snapshot.model).toBe("provider/parent-model");
+    });
+
     it("rejects new children in a deleted Workspace while accepted input and resume remain usable", async () => {
       await stores.workspaceStore.create({ tenantId: input.tenantId, id: "shared-workspace" });
       const accepted = await stores.delegationStore.accept(input, parentFence);
@@ -92,6 +105,57 @@ export function delegationContract(name: string, create: () => Promise<Delegatio
       expect(resumed).toMatchObject({ childId: first.childId, model: "other-provider/new-parent-model", modelSource: "parent" });
       expect((await stores.delegationStore.getExecution(input.tenantId, first.id))?.model).toBe("provider/parent-model");
       await expect(stores.delegationStore.accept({ ...input, parentModel: "", callerToolUseId: "unresolved" }, parentFence)).rejects.toThrow("Resolved parent model is required");
+    });
+    it("freezes a named role on the Child Session and never re-reads the Agent for a resume (#362)", async () => {
+      const subagent = { name: "reviewer", model: "provider/role-model", thinking: "high" as const, system: "Be strict." };
+      const child = await stores.delegationStore.accept({ ...input, subagent, subagentType: "reviewer" }, parentFence);
+      expect(child).toMatchObject({ model: "provider/role-model", modelSource: "subagent", thinking: "high", subagentType: "reviewer" });
+      const session = await stores.sessionStore.getById(child.childId);
+      expect(session?.delegation?.subagent).toEqual(subagent);
+      // The Child Session's Agent copy carries the role's model but never the roles.
+      expect(session?.agent.model).toBe("provider/role-model");
+      expect("subagents" in (session?.agent ?? {})).toBe(false);
+      // A later resume ignores the caller's new parent model and tool thinking:
+      // the frozen snapshot governs, including its model source.
+      const resumed = await stores.delegationStore.accept({ ...input, resume: child.childId, callerToolUseId: "resume",
+        parentModel: "other-provider/new-parent-model", thinking: "off", subagentType: "reviewer" }, parentFence);
+      expect(resumed).toMatchObject({ childId: child.childId, model: "provider/role-model", modelSource: "subagent", thinking: "high", subagentType: "reviewer" });
+      expect((await stores.sessionStore.getById(child.childId))?.delegation?.subagent).toEqual(subagent);
+      // Switching role is refused and adds nothing: no execution, no input.
+      await expect(stores.delegationStore.accept({ ...input, resume: child.childId, callerToolUseId: "other-role", subagentType: "planner" }, parentFence))
+        .rejects.toThrow('created as subagent_type "reviewer"');
+      // The refused call left nothing behind: the creation and the resume it names.
+      expect(await stores.delegationStore.list(input.tenantId, input.callerSessionId)).toHaveLength(2);
+      expect(await stores.pendingEventStore.count(child.childId)).toBe(2);
+    });
+    it("inherits the calling parent model for a role without one and freezes only its configured fields", async () => {
+      const child = await stores.delegationStore.accept({ ...input, subagent: { name: "planner", description: "Plans" } as never, subagentType: "planner" }, parentFence);
+      expect(child).toMatchObject({ model: "provider/parent-model", modelSource: "parent", subagentType: "planner" });
+      expect(child.thinking).toBeUndefined();
+      expect((await stores.sessionStore.getById(child.childId))?.delegation?.subagent).toEqual({ name: "planner" });
+      // Role thinking is used when the role does not fix a model.
+      const thinking = await stores.delegationStore.accept({ ...input, callerToolUseId: "thinking", thinking: "low",
+        subagent: { name: "planner", thinking: "max" }, subagentType: "planner" }, parentFence);
+      expect(thinking).toMatchObject({ model: "provider/parent-model", modelSource: "parent", thinking: "max" });
+    });
+    it("keeps a general-purpose child free of a role snapshot and query index", async () => {
+      const child = await stores.delegationStore.accept({ ...input, subagentType: "general-purpose" }, parentFence);
+      expect(child.subagentType).toBeUndefined();
+      expect((await stores.sessionStore.getById(child.childId))?.delegation?.subagent).toBeUndefined();
+      expect(await stores.delegationStore.childSubagents(input.tenantId, [child.childId])).toEqual({});
+    });
+    it("returns the execution it already accepted when a repeated call names a changed role (idempotency)", async () => {
+      const first = await stores.delegationStore.accept({ ...input, subagent: { name: "reviewer" }, subagentType: "reviewer" }, parentFence);
+      const repeated = await stores.delegationStore.accept({ ...input, subagent: { name: "planner", model: "p/other" }, subagentType: "planner" }, parentFence);
+      expect(repeated).toEqual(first);
+      expect(await stores.delegationStore.list(input.tenantId, input.callerSessionId)).toHaveLength(1);
+    });
+    it("reads one page of frozen role snapshots for this Tenant only", async () => {
+      const named = await stores.delegationStore.accept({ ...input, subagent: { name: "reviewer", thinking: "low" }, subagentType: "reviewer" }, parentFence);
+      const plain = await stores.delegationStore.accept({ ...input, callerToolUseId: "plain" }, parentFence);
+      expect(await stores.delegationStore.childSubagents(input.tenantId, [named.childId, plain.childId, "sess_missing"])).toEqual({ [named.childId]: { name: "reviewer", thinking: "low" } });
+      expect(await stores.delegationStore.childSubagents("tenant-b", [named.childId])).toEqual({});
+      expect(await stores.delegationStore.childSubagents(input.tenantId, [])).toEqual({});
     });
     it("denies another tenant, unrelated parent, and expired creation owner", async () => {
       const child = await stores.delegationStore.accept(input, parentFence);

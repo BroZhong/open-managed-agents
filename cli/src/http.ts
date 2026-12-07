@@ -175,6 +175,8 @@ export class Http {
               known.hint ??
               (raw.code === "idempotency_key_conflict"
                 ? "Read the existing Session using error.sessionId. Retry with the original parameters, or use a new key to create another Session."
+                : raw.code === "agent_conflict"
+                ? "Read the Agent again (agent get) and apply the update against its current updatedAt."
                 : type === "auth"
                 ? "Check the API key and its permissions."
                 : type === "not_found"

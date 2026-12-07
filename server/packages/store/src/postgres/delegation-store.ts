@@ -6,7 +6,7 @@ import { PgPendingEventStore } from "./pending-event-store.js";
 import { TransactionalDelegationStore, delegationFenceLost, type DelegationFamilyRef, type DelegationTransaction, type DelegationTable, type DelegationRecord, type SandboxBindingRecord } from "../delegation-store.js";
 import type { EventLogStoreAppendInput } from "../interfaces/event-log-store.js";
 import type { DelegationCaller, DelegationExecution, DelegationCommand, DelegationWait, SandboxBindingRow, BindingLockResult, BindingTransition, InstalledSkillSet, SkillSetRecordOutcome } from "../interfaces/delegation-store.js";
-import type { StoredEvent } from "../types.js";
+import type { StoredEvent, SubagentSnapshot } from "../types.js";
 import { SandboxBindingChanged } from "../errors.js";
 import type { PendingEventFence } from "../interfaces/pending-event-store.js";
 
@@ -62,6 +62,20 @@ export class PgDelegationStore extends TransactionalDelegationStore {
   override async getChild(tenantId: string, childId: string) {
     const session = await new PgSessionStore(this.pool).getById(childId);
     return session?.tenantId === tenantId && session.delegation ? session : null;
+  }
+  /** One page's frozen role snapshots in one statement; no transaction per row. */
+  override async childSubagents(tenantId: string, childIds: readonly string[]) {
+    const ids = [...new Set(childIds)];
+    if (!ids.length) return {};
+    // A placeholder list rather than an array parameter: the in-memory harness
+    // (pg-mem) does not bind an array to ANY($n).
+    const placeholders = ids.map((_, index) => `$${index + 2}`);
+    const result = await this.pool.query<{ id: string; subagent: SubagentSnapshot }>(
+      `SELECT id, delegation->'subagent' AS subagent FROM sessions
+        WHERE tenant_id = $1 AND id IN (${placeholders.join(", ")}) AND delegation->'subagent' IS NOT NULL`,
+      [tenantId, ...ids],
+    );
+    return Object.fromEntries(result.rows.map((row) => [row.id, row.subagent]));
   }
   override async getExecution(tenantId: string, executionId: string) {
     const result = await this.pool.query<{ record: DelegationExecution }>("SELECT record FROM delegation_executions WHERE id = $1 AND record->>'tenantId' = $2", [executionId, tenantId]);

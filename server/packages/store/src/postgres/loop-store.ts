@@ -11,6 +11,7 @@ import type {
   LoopStoreCreateInput,
   LoopStoreUpdateInput,
 } from "../interfaces/loop-store.js";
+import { rowToAgent, type AgentRow } from "./agent-store.js";
 
 interface LoopRow {
   id: string;
@@ -27,23 +28,6 @@ interface LoopRow {
   updated_at: Date;
 }
 
-interface AgentRow {
-  id: string;
-  tenant_id: string;
-  name: string;
-  description: string | null;
-  model: string;
-  system: string;
-  runtime: Agent["runtime"];
-  tools: Agent["tools"] | null;
-  mcp_servers: Agent["mcpServers"] | null;
-  skills: Agent["skills"] | null;
-  sandbox: Agent["sandbox"] | null;
-  environment_id: string | null;
-  created_at: Date;
-  updated_at: Date;
-}
-
 function rowToLoop(row: LoopRow): Loop {
   return {
     id: row.id,
@@ -56,25 +40,6 @@ function rowToLoop(row: LoopRow): Loop {
     enabled: row.enabled,
     nextRunAt: new Date(row.next_run_at),
     lastRunAt: row.last_run_at ? new Date(row.last_run_at) : undefined,
-    createdAt: new Date(row.created_at),
-    updatedAt: new Date(row.updated_at),
-  };
-}
-
-function rowToAgent(row: AgentRow): Agent {
-  return {
-    id: row.id,
-    tenantId: row.tenant_id,
-    name: row.name,
-    description: row.description ?? undefined,
-    model: row.model,
-    system: row.system,
-    runtime: row.runtime,
-    tools: row.tools ?? undefined,
-    mcpServers: row.mcp_servers ?? undefined,
-    skills: row.skills ?? undefined,
-    sandbox: row.sandbox ?? undefined,
-    environmentId: row.environment_id ?? undefined,
     createdAt: new Date(row.created_at),
     updatedAt: new Date(row.updated_at),
   };
