@@ -137,17 +137,17 @@ describe("endpoint discovery through Pi refresh and vendor SDKs", () => {
     ).rejects.toBeInstanceOf(ModelDiscoveryError);
   });
   it.each([401, 403, 404, 429, 500])(
-    "handles HTTP %s without reflecting keys or request details",
+    "handles HTTP %s and exposes upstream error detail",
     async (status) => {
       const request = vi.fn<typeof fetch>(async () =>
-        Response.json({ error: { message: "!literal-secret" } }, { status }),
+        Response.json({ error: { message: `upstream failure ${status}` } }, { status }),
       );
       const error = await discoverCustomProviderModels(
         definition,
         request,
       ).catch((error) => error as Error);
       expect(error).toBeInstanceOf(ModelDiscoveryError);
-      expect((error as Error).message).not.toContain("!literal-secret");
+      expect((error as Error).message).toContain(`upstream failure ${status}`);
       expect(request).toHaveBeenCalledOnce();
     },
   );

@@ -75,13 +75,13 @@ describe("Tenant provider configuration", () => {
       expect((await post("/v1/model-providers/thinking-options", { api, model: configured.models[0] })).status).toBe(422);
     }
   });
-  it("preserves a sanitized HTTP 200 SSE thinking rejection through the test endpoint", async () => {
+  it("preserves HTTP 200 SSE thinking rejection and upstream detail through the test endpoint", async () => {
     vi.stubEnv("AUTH_DISABLED", "true");
     const stores = createMemoryStores();
     const service = new ModelProviderService(stores.modelProviderStore, "ab".repeat(32));
     const app = createApp({ ...stores, modelProviderService: service });
     const request = vi.fn<typeof fetch>(async () => new Response(
-      `event: error\ndata: ${JSON.stringify({ type: "error", error: { type: "invalid_request_error", message: `Unsupported parameter: thinking.budget_tokens; ${input.apiKey}` } })}\n\n`,
+      `event: error\ndata: ${JSON.stringify({ type: "error", error: { type: "invalid_request_error", message: "Unsupported parameter: thinking.budget_tokens" } })}\n\n`,
       { headers: { "content-type": "text/event-stream" } },
     ));
     vi.stubGlobal("fetch", request);
@@ -92,7 +92,7 @@ describe("Tenant provider configuration", () => {
     expect(response.status).toBe(422);
     const body = await response.text();
     expect(body).toContain("rejected a thinking control parameter");
-    expect(body).not.toContain(input.apiKey);
+    expect(body).toContain("Unsupported parameter: thinking.budget_tokens");
     expect(request).toHaveBeenCalledOnce();
   });
   it("previews unsaved capabilities and compatible references without keys, discovery or inference", async () => {
@@ -150,12 +150,13 @@ describe("Tenant provider configuration", () => {
     expect(body).not.toContain(input.apiKey);
   });
   it.each([
-    [401, "API key"],
-    [404, "protocol"],
-    [429, "rate-limited"],
+    [401, "invalid api key detail"],
+    [403, "额度不足,剩余: ＄-0.012504,请联系管理员充值"],
+    [404, "model not found detail"],
+    [429, "rate limit detail"],
   ])(
-    "preserves upstream HTTP %s through the real Pi probe",
-    async (status, hint) => {
+    "preserves upstream HTTP %s and error detail through the real Pi probe",
+    async (status, detail) => {
       const stores = createMemoryStores();
       const service = new ModelProviderService(
         stores.modelProviderStore,
@@ -165,7 +166,7 @@ describe("Tenant provider configuration", () => {
         "fetch",
         vi.fn(async () =>
           Response.json(
-            { error: { message: `reflected ${input.apiKey}` } },
+            { error: { message: detail } },
             { status },
           ),
         ),
@@ -179,25 +180,26 @@ describe("Tenant provider configuration", () => {
       expect(response?.status).toBe(422);
       const body = await response!.text();
       expect(body).toContain(`HTTP ${status}`);
-      expect(body).toContain(hint);
-      expect(body).not.toContain(input.apiKey);
+      expect(body).toContain(detail);
     },
   );
-  it("reports explicit thinking-parameter rejection safely without retrying or confusing authentication failures", async () => {
+  it("reports explicit thinking-parameter rejection with upstream detail without retrying or confusing authentication failures", async () => {
     const stores = createMemoryStores();
     const service = new ModelProviderService(stores.modelProviderStore, "ab".repeat(32));
-    const request = vi.fn(async () => Response.json({ error: { message: `Unsupported parameter: reasoning_effort; ${input.apiKey}` } }, { status: 400 }));
+    const request = vi.fn(async () => Response.json({ error: { message: "Unsupported parameter: reasoning_effort" } }, { status: 400 }));
     vi.stubGlobal("fetch", request);
     let response: Response | undefined;
     try { await service.test("a", input); } catch (error) { response = (error as { res: Response }).res; }
     expect(response?.status).toBe(422);
     const body = await response!.text();
     expect(body).toContain("rejected a thinking control parameter");
-    expect(body).not.toContain(input.apiKey);
+    expect(body).toContain("Unsupported parameter: reasoning_effort");
     expect(request).toHaveBeenCalledTimes(1);
-    request.mockImplementation(async () => Response.json({ error: { message: "Unsupported reasoning_effort" } }, { status: 401 }));
+    request.mockImplementation(async () => Response.json({ error: { message: "Unauthorized token" } }, { status: 401 }));
     try { await service.test("a", input); } catch (error) { response = (error as { res: Response }).res; }
-    expect(await response!.text()).toContain("Check the API key");
+    const authBody = await response!.text();
+    expect(authBody).toContain("HTTP 401");
+    expect(authBody).toContain("Unauthorized token");
   });
   it("persists capability provenance and binds the test proof to manual references", async () => {
     const { service, stores, probe } = fixture();
@@ -335,12 +337,12 @@ describe("Tenant provider configuration", () => {
     expect(response.status).toBe(200);
     expect(response.headers.get("cache-control")).toBe("no-store");
     expect(await response.json()).toEqual({ data: input.models });
-    discover.mockRejectedValueOnce(new Error(`reflected ${input.apiKey}`));
+    discover.mockRejectedValueOnce(new Error("upstream discovery error"));
     const failure = await request();
     expect(failure.status).toBe(422);
-    expect(await failure.text()).not.toContain(input.apiKey);
+    expect(await failure.text()).toContain("upstream discovery error");
   });
-  it("validates HTTP input, redacts errors and blocks untested saves", async () => {
+  it("validates HTTP input, surfaces probe errors and blocks untested saves", async () => {
     vi.stubEnv("AUTH_DISABLED", "true");
     const { service, stores, probe } = fixture();
     const app = createApp({
@@ -380,10 +382,10 @@ describe("Tenant provider configuration", () => {
         })
       ).status,
     ).toBe(400);
-    probe.mockRejectedValueOnce(new Error(`Server echoes ${input.apiKey}`));
+    probe.mockRejectedValueOnce(new Error("upstream probe rejected: quota exceeded"));
     const failed = await post("/v1/model-providers/test", input);
     expect(failed.status).toBe(422);
-    expect(await failed.text()).not.toContain(input.apiKey);
+    expect(await failed.text()).toContain("upstream probe rejected: quota exceeded");
     const test = await post("/v1/model-providers/test", input);
     expect(test.status).toBe(200);
     const proof = await test.json();

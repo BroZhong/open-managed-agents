@@ -7,24 +7,64 @@ function isThinkingRejection(bodyText: string): boolean {
     && /unsupported|not supported|not allowed|not permitted|unrecognized|unknown|invalid|unexpected|rejected a thinking control parameter/i.test(bodyText);
 }
 
-/** Fixed diagnostics only: upstream bodies can contain credentials or prompts. */
-export function customProviderFailureMessage(status?: number, bodyText = ""): string {
-  if ((status === 400 || status === 422) && isThinkingRejection(bodyText)) {
-    return thinkingRejection;
+function extractUpstreamDetail(bodyText: string): string {
+  const trimmed = bodyText.trim();
+  if (!trimmed) return "";
+  try {
+    const parsed = JSON.parse(trimmed) as { error?: { message?: unknown } | string; message?: unknown };
+    const detail = typeof parsed.error === "string"
+      ? parsed.error
+      : typeof parsed.error?.message === "string"
+        ? parsed.error.message
+        : typeof parsed.message === "string"
+          ? parsed.message
+          : trimmed;
+    return detail.trim().slice(0, 2_000);
+  } catch {
+    return trimmed.slice(0, 2_000);
   }
-  if (status === 401 || status === 403) return `The provider rejected this request (HTTP ${status}). Check the API key and model access.`;
-  // Keep Pi's overflow marker: compaction drops image bytes and retries.
-  if (status === 413) return "The provider rejected this request as too large (HTTP 413, request_too_large). Reduce the conversation or attached images.";
-  if (status === 429) return "The provider rate-limited this request (HTTP 429). Check quota or retry later.";
-  if (status) return `The provider rejected this request (HTTP ${status}). Check the protocol, URL and model configuration.`;
-  return "The provider did not complete this request. Check the connection, protocol and model configuration.";
 }
 
-/** Pi already parsed the SSE failure. Classify its bounded text, never expose it
- * or read/parse the successful response stream a second time. */
+/** Surface the upstream HTTP status and error detail while keeping Pi markers (thinking rejection, request_too_large). */
+export function customProviderFailureMessage(status?: number, bodyText = ""): string {
+  const detail = extractUpstreamDetail(bodyText);
+  if ((status === 400 || status === 422) && isThinkingRejection(bodyText)) {
+    return detail ? `${thinkingRejection} (HTTP ${status}: ${detail})` : thinkingRejection;
+  }
+  if (status === 401 || status === 403) {
+    return detail
+      ? `The provider rejected this request (HTTP ${status}): ${detail}`
+      : `The provider rejected this request (HTTP ${status}). Check the API key and model access.`;
+  }
+  // Keep Pi's overflow marker: compaction drops image bytes and retries.
+  if (status === 413) {
+    return detail
+      ? `The provider rejected this request as too large (HTTP 413, request_too_large): ${detail}`
+      : "The provider rejected this request as too large (HTTP 413, request_too_large). Reduce the conversation or attached images.";
+  }
+  if (status === 429) {
+    return detail
+      ? `The provider rate-limited this request (HTTP 429): ${detail}`
+      : "The provider rate-limited this request (HTTP 429). Check quota or retry later.";
+  }
+  if (status) {
+    return detail
+      ? `The provider rejected this request (HTTP ${status}): ${detail}`
+      : `The provider rejected this request (HTTP ${status}). Check the protocol, URL and model configuration.`;
+  }
+  return detail
+    ? `The provider did not complete this request: ${detail}`
+    : "The provider did not complete this request. Check the connection, protocol and model configuration.";
+}
+
+/** Pi already parsed the SSE or transport failure. Keep its detail without re-reading successful streams. */
 function streamFailure(message: string | undefined): string {
   const text = (message ?? "").slice(0, 16_384);
-  return isThinkingRejection(text) ? thinkingRejection : customProviderFailureMessage();
+  const detail = extractUpstreamDetail(text);
+  if (isThinkingRejection(text)) {
+    return detail ? `${thinkingRejection} (${detail})` : thinkingRejection;
+  }
+  return customProviderFailureMessage(undefined, detail || text);
 }
 
 /** Read only bounded error text; never parse or rewrite successful payloads. */
@@ -79,13 +119,16 @@ export function safeCustomProviderStream(
   requestFetch: typeof fetch,
   start: (fetch: typeof globalThis.fetch) => AssistantMessageEventStream,
 ): AssistantMessageEventStream {
-  let diagnostic = customProviderFailureMessage();
+  let diagnostic: string | undefined;
   let successfulResponse = false;
   const guardedFetch: typeof fetch = async (input, init) => {
     const response = await requestFetch(input, init);
     successfulResponse = response.ok;
-    diagnostic = response.ok ? customProviderFailureMessage() : await responseFailure(response);
+    diagnostic = response.ok ? undefined : await responseFailure(response);
     return response;
   };
-  return new CustomProviderErrorStream(start(guardedFetch), message => successfulResponse ? streamFailure(message.errorMessage) : diagnostic);
+  return new CustomProviderErrorStream(
+    start(guardedFetch),
+    message => successfulResponse || !diagnostic ? streamFailure(message.errorMessage) : diagnostic,
+  );
 }

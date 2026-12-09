@@ -34,7 +34,12 @@ interface SubagentFormDialogProps {
   others: SubagentDraft[];
   /** The main Agent's model, used as the thinking reference when inheriting. */
   parentModel: string;
-  onSave: (draft: SubagentDraft) => void;
+  /** Return `false` to keep the dialog open when persisting fails. */
+  onSave: (draft: SubagentDraft) => void | boolean | Promise<void | boolean>;
+  saving?: boolean;
+  error?: string;
+  conflict?: boolean;
+  onReload?: () => void;
 }
 
 /**
@@ -42,7 +47,18 @@ interface SubagentFormDialogProps {
  * instructions live here rather than in AgentFormDialog: long instruction text
  * and async capability lookups would crowd the Agent's basic information form.
  */
-export function SubagentFormDialog({ open, onOpenChange, draft, others, parentModel, onSave }: SubagentFormDialogProps) {
+export function SubagentFormDialog({
+  open,
+  onOpenChange,
+  draft,
+  others,
+  parentModel,
+  onSave,
+  saving = false,
+  error,
+  conflict = false,
+  onReload,
+}: SubagentFormDialogProps) {
   const [form, setForm] = useState<SubagentDraft>(draft);
   const [errors, setErrors] = useState<SubagentFieldErrors>({});
   const [notice, setNotice] = useState<string>();
@@ -84,18 +100,24 @@ export function SubagentFormDialog({ open, onOpenChange, draft, others, parentMo
     setForm((current) => ({ ...current, ...patch }));
   }
 
-  function handleSubmit(event: React.FormEvent) {
+  async function handleSubmit(event: React.FormEvent) {
     event.preventDefault();
+    if (saving) return;
     const next = validateSubagentDraft(form, others);
     setErrors(next);
     if (Object.keys(next).length) return;
-    onSave(form);
-    onOpenChange(false);
+    const saved = await onSave(form);
+    if (saved !== false) onOpenChange(false);
   }
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange} ariaLabel={draft.name ? `Edit role ${draft.name}` : "Add role"} className="max-w-2xl">
-      <form onSubmit={handleSubmit}>
+    <Dialog
+      open={open}
+      onOpenChange={(nextOpen) => { if (!saving) onOpenChange(nextOpen); }}
+      ariaLabel={draft.name ? `Edit role ${draft.name}` : "Add role"}
+      className="max-w-2xl"
+    >
+      <form onSubmit={(event) => { void handleSubmit(event); }}>
         <DialogHeader>
           <h2 className="text-lg font-semibold text-neutral-900">{draft.name ? `Edit role · ${draft.name}` : "Add role"}</h2>
           <p className="text-sm text-neutral-500">
@@ -103,6 +125,21 @@ export function SubagentFormDialog({ open, onOpenChange, draft, others, parentMo
           </p>
         </DialogHeader>
         <div className="max-h-[65vh] space-y-4 overflow-y-auto pr-1">
+          {error && (
+            <div
+              role="alert"
+              className={conflict
+                ? "rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800"
+                : "rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-[var(--color-danger)]"}
+            >
+              <p>{error}</p>
+              {conflict && onReload && (
+                <button type="button" className="mt-1 underline" onClick={onReload}>
+                  Reload latest configuration
+                </button>
+              )}
+            </div>
+          )}
           <div className="space-y-1.5">
             <label htmlFor="subagent-name" className="text-sm font-medium text-neutral-700">Role name</label>
             <Input
@@ -197,8 +234,8 @@ export function SubagentFormDialog({ open, onOpenChange, draft, others, parentMo
           </div>
         </div>
         <DialogFooter>
-          <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>Cancel</Button>
-          <Button type="submit">Save role</Button>
+          <Button type="button" variant="outline" disabled={saving} onClick={() => onOpenChange(false)}>Cancel</Button>
+          <Button type="submit" disabled={saving}>{saving ? "Saving…" : "Save role"}</Button>
         </DialogFooter>
       </form>
     </Dialog>

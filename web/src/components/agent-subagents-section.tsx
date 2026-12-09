@@ -34,13 +34,13 @@ function newer(candidate: string, baseline: string): boolean {
 
 /** The roles as loaded, the `updatedAt` a save is conditional on, and the roles that version held. */
 function loaded(agent: Agent) {
-  return { drafts: draftsOf(agent), baseline: agent.updatedAt, base: JSON.stringify(agent.subagents ?? []), dirty: false };
+  return { drafts: draftsOf(agent), baseline: agent.updatedAt, base: JSON.stringify(agent.subagents ?? []) };
 }
 
 /**
  * The Agent's named delegation roles (#362). Each role is edited in its own
- * dialog; this section owns the Agent-level set, the budget, and the
- * optimistic-concurrency guard against overwriting another window's save.
+ * dialog; every add, edit, delete or clear persists immediately with
+ * optimistic-concurrency protection (`expectedUpdatedAt`).
  */
 export function AgentSubagentsSection({ agent }: { agent: Agent }) {
   const [state, setState] = useState(() => loaded(agent));
@@ -48,18 +48,20 @@ export function AgentSubagentsSection({ agent }: { agent: Agent }) {
   const [removing, setRemoving] = useState<number>();
   const [clearing, setClearing] = useState(false);
   const [conflict, setConflict] = useState<string>();
+  const [dialogError, setDialogError] = useState<{ message: string; conflict: boolean }>();
   const update = useUpdateAgent();
   const queryClient = useQueryClient();
 
   // A newer Agent arrived (a refetch, or another section on this page saved).
-  // With nothing unsaved, adopt it. With unsaved edits, keep them; if only
-  // other fields changed, the roles they started from are still current, so
-  // the save may be conditional on the newer version. Otherwise the stale
-  // baseline stays and the Host refuses the save with a conflict. An older
-  // version is ignored so a save's stale cache entry cannot undo it.
+  // With no dialog open, adopt it. While a dialog is open, keep its draft; if
+  // only other fields changed, advance the baseline so saving does not fail
+  // with a false conflict. Otherwise the stale baseline stays and the Host
+  // refuses the save with 409 agent_conflict. An older version is ignored so
+  // a save's stale cache entry cannot undo it.
   if (newer(agent.updatedAt, state.baseline)) {
-    if (!state.dirty) setState(loaded(agent));
-    else if (JSON.stringify(agent.subagents ?? []) === state.base) {
+    if (!editing) {
+      setState(loaded(agent));
+    } else if (JSON.stringify(agent.subagents ?? []) === state.base) {
       setState((current) => ({ ...current, baseline: agent.updatedAt }));
     }
   }
@@ -70,41 +72,59 @@ export function AgentSubagentsSection({ agent }: { agent: Agent }) {
 
   function edit(index: number, draft: SubagentDraft) {
     setConflict(undefined);
+    setDialogError(undefined);
     setEditing({ index, draft });
   }
 
-  function remove(index: number) {
-    setState((current) => ({
-      ...current,
-      drafts: current.drafts.filter((_, position) => position !== index),
-      dirty: true,
-    }));
+  async function persist(nextDrafts: SubagentDraft[], successMessage: string, inDialog = false): Promise<boolean> {
     setConflict(undefined);
+    setDialogError(undefined);
+    try {
+      const saved = await update.mutateAsync({
+        id: agent.id,
+        subagents: subagentsWire(nextDrafts),
+        expectedUpdatedAt: state.baseline,
+      });
+      setState(loaded(saved));
+      toast.success(successMessage);
+      return true;
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 409 && error.code === "agent_conflict") {
+        setConflict(CONFLICT_MESSAGE);
+        if (inDialog) setDialogError({ message: CONFLICT_MESSAGE, conflict: true });
+        return false;
+      }
+      const message = error instanceof Error && error.message ? error.message : "Failed to save Subagents";
+      if (inDialog) setDialogError({ message, conflict: false });
+      toast.error(message);
+      return false;
+    }
   }
 
-  function save() {
-    update.mutate(
-      { id: agent.id, subagents: subagentsWire(state.drafts), expectedUpdatedAt: state.baseline },
-      {
-        onSuccess: (saved) => {
-          setState(loaded(saved));
-          setConflict(undefined);
-          toast.success("Subagents saved");
-        },
-        onError: (error) => {
-          if (error instanceof ApiError && error.status === 409 && error.code === "agent_conflict") {
-            setConflict(CONFLICT_MESSAGE);
-            return;
-          }
-          toast.error(error.message || "Failed to save Subagents");
-        },
-      },
-    );
+  async function saveRole(draft: SubagentDraft): Promise<boolean> {
+    if (!editing) return false;
+    const nextDrafts = [...state.drafts];
+    if (editing.index >= 0) nextDrafts[editing.index] = draft;
+    else nextDrafts.push(draft);
+    const saved = await persist(nextDrafts, "Subagent saved", true);
+    if (saved) setEditing(undefined);
+    return saved;
+  }
+
+  function remove(index: number) {
+    const nextDrafts = state.drafts.filter((_, position) => position !== index);
+    void persist(nextDrafts, "Role deleted");
+  }
+
+  function clearAll() {
+    void persist([], "Subagents cleared");
   }
 
   function reload() {
     setConflict(undefined);
-    // Discard the local edits; the refetched Agent replaces this baseline.
+    setDialogError(undefined);
+    setEditing(undefined);
+    // Discard any conflict state; the refetched Agent replaces this baseline.
     setState(loaded(agent));
     void queryClient.invalidateQueries({ queryKey: ["agents", agent.id] });
   }
@@ -132,9 +152,6 @@ export function AgentSubagentsSection({ agent }: { agent: Agent }) {
               Clear all
             </Button>
           )}
-          <Button size="sm" disabled={update.isPending || !state.dirty || !check.valid} onClick={save}>
-            {update.isPending ? "Saving…" : "Save subagents"}
-          </Button>
         </div>
       </div>
 
@@ -142,7 +159,7 @@ export function AgentSubagentsSection({ agent }: { agent: Agent }) {
         {`${check.roles.used} of ${SUBAGENT_LIMITS.roles} roles · ${used} of ${limit} description characters used`}
       </p>
 
-      {conflict && (
+      {conflict && !editing && (
         <div role="alert" className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
           <p>{conflict}</p>
           <button type="button" className="mt-1 underline" onClick={reload}>Reload latest configuration</button>
@@ -212,19 +229,20 @@ export function AgentSubagentsSection({ agent }: { agent: Agent }) {
       {editing && (
         <SubagentFormDialog
           open
-          onOpenChange={(open) => { if (!open) setEditing(undefined); }}
+          onOpenChange={(open) => {
+            if (!open) {
+              setEditing(undefined);
+              setDialogError(undefined);
+            }
+          }}
           draft={editing.draft}
           others={state.drafts.filter((_, index) => index !== editing.index)}
           parentModel={agent.model}
-          onSave={(draft) => {
-            setState((current) => {
-              const drafts = [...current.drafts];
-              if (editing.index >= 0) drafts[editing.index] = draft;
-              else drafts.push(draft);
-              return { ...current, drafts, dirty: true };
-            });
-            setConflict(undefined);
-          }}
+          saving={update.isPending}
+          error={dialogError?.message}
+          conflict={dialogError?.conflict}
+          onReload={reload}
+          onSave={saveRole}
         />
       )}
 
@@ -243,10 +261,7 @@ export function AgentSubagentsSection({ agent }: { agent: Agent }) {
         title="Clear all roles"
         description="Remove every role from this Agent? The main session loses its named roles; existing Child Sessions keep their frozen role configuration."
         confirmLabel="Clear all"
-        onConfirm={() => {
-          setState((current) => ({ ...current, drafts: [], dirty: true }));
-          setConflict(undefined);
-        }}
+        onConfirm={clearAll}
       />
     </div>
   );

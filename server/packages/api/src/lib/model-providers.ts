@@ -133,13 +133,10 @@ export class ModelProviderService {
       );
       return { data };
     } catch (error) {
-      const { ModelDiscoveryError } = await import(
-        "@open-managed-agents/adapter-pi-agent"
-      );
       throw new ProviderError(422, {
         message:
           providerAddressError(error)?.message ??
-          (error instanceof ModelDiscoveryError
+          (error instanceof Error && error.message
             ? error.message
             : "Could not fetch models from this endpoint. Check the Base URL, protocol and API key."),
       });
@@ -150,35 +147,26 @@ export class ModelProviderService {
     const request = providerFetch(definition.baseUrl);
     let diagnostic: string | undefined;
     // Pi returns inference failures as AssistantMessages, dropping the original
-    // fetch cause. Capture only Host-owned diagnostics at the transport boundary.
+    // fetch cause. Capture diagnostics at the transport boundary.
     const observedFetch: typeof fetch = async (url, init) => {
       diagnostic = undefined;
       try {
         const response = await request(url, init);
         if (!response.ok) {
           const { customProviderFailureMessage } = await import("@open-managed-agents/adapter-pi-agent");
-          // providerFetch has already bounded and sanitized this body.
           diagnostic = customProviderFailureMessage(response.status, await response.clone().text());
         }
         return response;
       } catch (error) {
-        diagnostic = providerAddressError(error)?.message;
+        diagnostic = providerAddressError(error)?.message ?? (error instanceof Error ? error.message : undefined);
         throw error;
       }
     };
     try {
       await this.probe(definition, observedFetch);
     } catch (error) {
-      // Only our SDK helper's fixed message is safe to expose.
-      const { customProviderFailureMessage } = await import("@open-managed-agents/adapter-pi-agent");
-      const thinkingRejection = customProviderFailureMessage(400, "Unsupported thinking parameter");
       const message =
-        error instanceof Error &&
-        (error.message === thinkingRejection || definition.models.some(
-          (model) =>
-            error.message ===
-            `Model ${model.id} did not complete a test request. Check the protocol, URL, API key and model access.`,
-        ))
+        error instanceof Error && error.message
           ? error.message
           : "Provider test failed. Check the endpoint, protocol, API key and model access.";
       throw new ProviderError(422, { message: diagnostic ?? message });
