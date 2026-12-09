@@ -198,16 +198,18 @@ export async function discoverCustomProviderModels(
   if (error || result.aborted) {
     if (error instanceof ModelDiscoveryError) throw error;
     const status = (error as { status?: number } | undefined)?.status;
+    const detail = error instanceof Error ? error.message.trim().slice(0, 2_000) : "";
     const message = result.aborted
       ? "Fetching models timed out. Try again."
-      : status === 401 || status === 403
-        ? "The endpoint rejected this API key. Check the key and model-list permissions."
-        : status === 404
-          ? "This endpoint does not expose a model-list API. Check the Base URL or enter a model ID manually."
-          : status === 429
-            ? "The endpoint rate-limited the model list. Try again later."
-            : "Could not fetch models from this endpoint. Check the Base URL, protocol and API key.";
-    // Never expose upstream bodies or SDK request details, which may echo keys.
+      : detail
+        ? `Could not fetch models from this endpoint${status && !detail.startsWith(String(status)) ? ` (HTTP ${status})` : ""}: ${detail}`
+        : status === 401 || status === 403
+          ? "The endpoint rejected this API key. Check the key and model-list permissions."
+          : status === 404
+            ? "This endpoint does not expose a model-list API. Check the Base URL or enter a model ID manually."
+            : status === 429
+              ? "The endpoint rate-limited the model list. Try again later."
+              : "Could not fetch models from this endpoint. Check the Base URL, protocol and API key.";
     throw new ModelDiscoveryError(message, { cause: error });
   }
   return models.getModels(definition.id).map((model) => definitions.get(model.id)!);

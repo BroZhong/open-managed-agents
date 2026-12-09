@@ -101,19 +101,22 @@ describe("Pi custom providers", () => {
       ),
     ).rejects.toThrow("did not complete");
   });
-  it("never exposes upstream response bodies containing secrets", async () => {
+  it("exposes upstream HTTP status and error message on provider failure", async () => {
     await expect(
       testCustomProvider(definition, async () =>
-        Response.json({ error: { message: "!literal-key" } }, { status: 401 }),
+        Response.json(
+          { error: { type: "new_api_error", message: "额度不足,剩余: ＄-0.012504,请联系管理员充值" } },
+          { status: 403 },
+        ),
       ),
-    ).rejects.toThrow("HTTP 401");
+    ).rejects.toThrow("The provider rejected this request (HTTP 403): 额度不足,剩余: ＄-0.012504,请联系管理员充值");
   });
-  it.each([400, 401, 429])("sanitizes custom provider HTTP %s in runtime events and result without retrying a thinking fallback", async status => {
+  it.each([400, 401, 403, 429])("surfaces custom provider HTTP %s upstream detail in runtime events and result without retrying a thinking fallback", async status => {
     const current = await runtime();
     const requests: Record<string, unknown>[] = [];
     await registerCustomProvider(current, definition, async (_url, init) => {
       requests.push(JSON.parse(String(init?.body)));
-      return Response.json({ error: { message: "Unsupported reasoning_effort; key=!literal-key" } }, { status });
+      return Response.json({ error: { message: "Unsupported reasoning_effort: custom upstream detail" } }, { status });
     });
     const model = current.getModel(definition.id, "acme/model")!;
     const stream = current.streamSimple(model, { messages: [{ role: "user", content: "Hi", timestamp: 0 }] }, { reasoning: "high", maxRetries: 0 });
@@ -121,36 +124,36 @@ describe("Pi custom providers", () => {
     for await (const event of stream) events.push(event);
     const result = await stream.result();
     expect(result.stopReason).toBe("error");
-    expect(JSON.stringify([result, events])).not.toContain("!literal-key");
+    expect(result.errorMessage).toContain("Unsupported reasoning_effort: custom upstream detail");
     expect(result.errorMessage).toContain(status === 400 ? "rejected a thinking control parameter" : `HTTP ${status}`);
     expect(requests).toHaveLength(1);
     expect(requests[0].reasoning_effort).toBe("high");
   });
-  it("keeps a sanitized HTTP 413 recognizable as Pi context overflow", async () => {
+  it("keeps HTTP 413 recognizable as Pi context overflow while exposing upstream detail", async () => {
     const current = await runtime();
     await registerCustomProvider(current, definition, async () => new Response(
-      "Failed to buffer the request body: length limit exceeded; key=!literal-key", { status: 413 },
+      "Failed to buffer the request body: length limit exceeded", { status: 413 },
     ));
     const model = current.getModel(definition.id, "acme/model")!;
     const result = await current.completeSimple(model, { messages: [{ role: "user", content: "Hi", timestamp: 0 }] }, { maxRetries: 0 });
     expect(result.stopReason).toBe("error");
-    expect(result.errorMessage).not.toContain("!literal-key");
+    expect(result.errorMessage).toContain("Failed to buffer the request body: length limit exceeded");
     expect(isContextOverflow(result, model.contextWindow)).toBe(true);
   });
-  it.each(["invalid_api_key", "rate_limit_error"])("does not mislabel HTTP 400 %s as a thinking rejection", async type => {
+  it.each(["invalid_api_key", "rate_limit_error"])("does not mislabel HTTP 400 %s as a thinking rejection and preserves upstream detail", async type => {
     const current = await runtime();
     await registerCustomProvider(current, definition, async () => Response.json(
-      { error: { type, message: "Unsupported reasoning_effort; key=!literal-key" } }, { status: 400 },
+      { error: { type, message: `Unsupported reasoning_effort (${type})` } }, { status: 400 },
     ));
     const result = await current.completeSimple(current.getModel(definition.id, "acme/model")!, { messages: [{ role: "user", content: "Hi", timestamp: 0 }] });
     expect(result.stopReason).toBe("error");
     expect(result.errorMessage).not.toContain("rejected a thinking control parameter");
-    expect(result.errorMessage).not.toContain("!literal-key");
+    expect(result.errorMessage).toContain(`Unsupported reasoning_effort (${type})`);
   });
-  it("retains partial text without exposing a later stream error through earlier event objects", async () => {
+  it("retains partial text and exposes a later stream error without mutating earlier event objects", async () => {
     const current = await runtime();
     await registerCustomProvider(current, definition, async () => new Response(
-      'data: {"choices":[{"index":0,"delta":{"content":"Partial answer"},"finish_reason":null}]}\n\ndata: {"error":{"message":"stream failed key=!literal-key"}}\n\n',
+      'data: {"choices":[{"index":0,"delta":{"content":"Partial answer"},"finish_reason":null}]}\n\ndata: {"error":{"message":"stream failed: upstream reset"}}\n\n',
       { headers: { "Content-Type": "text/event-stream" } },
     ));
     const stream = current.streamSimple(current.getModel(definition.id, "acme/model")!, { messages: [{ role: "user", content: "Hi", timestamp: 0 }] });
@@ -158,8 +161,11 @@ describe("Pi custom providers", () => {
     for await (const event of stream) events.push(event);
     const result = await stream.result();
     expect(result.stopReason).toBe("error");
-    expect(JSON.stringify([result, events])).not.toContain("!literal-key");
+    expect(result.errorMessage).toContain("stream failed: upstream reset");
     expect(result.content).toContainEqual(expect.objectContaining({ type: "text", text: "Partial answer" }));
+    const partialEvents = events.filter(event => event.type === "text_delta");
+    expect(partialEvents.length).toBeGreaterThan(0);
+    expect(JSON.stringify(partialEvents)).not.toContain("stream failed: upstream reset");
   });
   it.each([
     ["invalid_request_error", "Unsupported parameter: thinking.budget_tokens", true],
@@ -167,10 +173,10 @@ describe("Pi custom providers", () => {
     ["rate_limit_error", "Unsupported parameter: thinking.budget_tokens; quota reached", false],
     ["invalid_request_error", "Invalid API key for thinking request", false],
     ["invalid_request_error", "Invalid max_output_tokens", false],
-  ] as const)("classifies HTTP 200 Anthropic SSE %s safely: %s", async (type, message, thinkingRejected) => {
+  ] as const)("classifies HTTP 200 Anthropic SSE %s while preserving upstream message: %s", async (type, message, thinkingRejected) => {
     const current = await runtime();
     const request = vi.fn<typeof fetch>(async () => new Response(
-      `event: error\ndata: ${JSON.stringify({ type: "error", error: { type, message: `${message}; key=!literal-key` } })}\n\n`,
+      `event: error\ndata: ${JSON.stringify({ type: "error", error: { type, message } })}\n\n`,
       { headers: { "Content-Type": "text/event-stream" } },
     ));
     await registerCustomProvider(current, { ...definition, api: "anthropic-messages" }, request);
@@ -180,7 +186,7 @@ describe("Pi custom providers", () => {
     const result = await stream.result();
     expect(result.stopReason).toBe("error");
     expect(result.errorMessage?.includes("rejected a thinking control parameter")).toBe(thinkingRejected);
-    expect(JSON.stringify([result, events])).not.toContain("!literal-key");
+    expect(result.errorMessage).toContain(message);
     expect(request).toHaveBeenCalledOnce();
   });
   it.each(["openai-responses", "anthropic-messages"] as const)(

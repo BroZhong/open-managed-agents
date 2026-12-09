@@ -189,5 +189,5 @@ it("shows the Subagents section beside the other Agent sections and follows a fo
   fireEvent.click(screen.getByRole("button", { name: "Fork Agent" }));
   await screen.findByRole("heading", { name: "Source Agent (fork)", level: 1 });
   expect(screen.getByRole("article", { name: "reviewer" })).toBeTruthy();
-  expect(screen.getByRole("button", { name: "Save subagents" })).toHaveProperty("disabled", true);
+  expect(screen.queryByRole("button", { name: "Save subagents" })).toBeNull();
 });

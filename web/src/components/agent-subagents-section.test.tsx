@@ -75,66 +75,87 @@ it("lists each configured role with its model, thinking and instruction state", 
   expect(screen.getByText(/28 of 8,000 description characters used/)).toBeTruthy();
 });
 
-it("adds a role through its own dialog and saves it with the loaded Agent's expectedUpdatedAt", async () => {
+it("adds a role through its dialog and persists immediately with expectedUpdatedAt", async () => {
   const value = agent([]);
   const saved = agent([{ name: "fact-checker", description: "Checks claims", thinking: "low" }], { updatedAt: "2026-07-12T01:00:00.000Z" });
   const { fetcher } = mount(value, vi.fn(async () => Response.json(saved)) as Fetcher);
   expect(screen.getByText(/No roles configured/)).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Save subagents" })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Add role" }));
   expect(screen.getByRole("dialog", { name: "Add role" })).toBeTruthy();
   fireEvent.change(screen.getByLabelText("Role name"), { target: { value: "fact-checker" } });
   fireEvent.change(screen.getByLabelText("Description"), { target: { value: "Checks claims" } });
   fireEvent.change(await screen.findByRole("slider", { name: "思考强度" }), { target: { value: "1" } });
   fireEvent.click(screen.getByRole("button", { name: "Save role" }));
-  expect(screen.getByRole("article", { name: "fact-checker" })).toBeTruthy();
-  expect(screen.getByText(/1 of 32 roles/)).toBeTruthy();
 
-  fireEvent.click(screen.getByRole("button", { name: "Save subagents" }));
   await waitFor(() => expect(postBodies(fetcher)).toHaveLength(1));
   expect(posts(fetcher)[0][0]).toBe("http://localhost:3000/v1/agents/agent_storyboard");
   expect(postBodies(fetcher)[0]).toEqual({
     subagents: [{ name: "fact-checker", description: "Checks claims", thinking: "low" }],
     expectedUpdatedAt: "2026-07-12T00:00:00.000Z",
   });
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: "Add role" })).toBeNull());
   // The saved response is shown verbatim, so a reload cannot disagree with it.
   expect(screen.getByRole("article", { name: "fact-checker" })).toBeTruthy();
   expect(screen.getByText(/1 of 32 roles/)).toBeTruthy();
 });
 
-it("edits and removes a role, and clears every role by saving an empty array from the latest baseline", async () => {
+it("persists edit, delete and clear all immediately while advancing expectedUpdatedAt", async () => {
   const started = agent([
     { name: "reviewer", description: "Reviews a plan" },
     { name: "planner", description: "Plans the work" },
   ]);
-  const fetcher = vi.fn(async () => Response.json(agent(
-    [{ name: "reviewer", description: "Reviews a plan and its tests" }],
-    { updatedAt: "2026-07-12T01:00:00.000Z" },
-  )));
+  const responses = [
+    agent(
+      [
+        { name: "reviewer", description: "Reviews a plan and its tests" },
+        { name: "planner", description: "Plans the work" },
+      ],
+      { updatedAt: "2026-07-12T01:00:00.000Z" },
+    ),
+    agent(
+      [{ name: "reviewer", description: "Reviews a plan and its tests" }],
+      { updatedAt: "2026-07-12T02:00:00.000Z" },
+    ),
+    agent([], { updatedAt: "2026-07-12T03:00:00.000Z" }),
+  ];
+  let postIndex = 0;
+  const fetcher = vi.fn(async (_url: string, init?: RequestInit) => {
+    if (init?.method === "POST") return Response.json(responses[postIndex++] ?? responses.at(-1));
+    return Response.json(responses[Math.max(postIndex - 1, 0)]);
+  });
   mount(started, fetcher);
 
   fireEvent.click(within(screen.getByRole("article", { name: "reviewer" })).getByRole("button", { name: "Edit reviewer" }));
   fireEvent.change(screen.getByLabelText("Description"), { target: { value: "Reviews a plan and its tests" } });
   fireEvent.click(screen.getByRole("button", { name: "Save role" }));
+  await waitFor(() => expect(postBodies(fetcher)).toHaveLength(1));
+  expect(postBodies(fetcher)[0]).toEqual({
+    subagents: [
+      { name: "reviewer", description: "Reviews a plan and its tests" },
+      { name: "planner", description: "Plans the work" },
+    ],
+    expectedUpdatedAt: "2026-07-12T00:00:00.000Z",
+  });
   expect(within(screen.getByRole("article", { name: "reviewer" })).getByText("Reviews a plan and its tests")).toBeTruthy();
 
   fireEvent.click(within(screen.getByRole("article", { name: "planner" })).getByRole("button", { name: "Delete planner" }));
   fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Delete" }));
+  await waitFor(() => expect(postBodies(fetcher)).toHaveLength(2));
+  expect(postBodies(fetcher)[1]).toEqual({
+    subagents: [{ name: "reviewer", description: "Reviews a plan and its tests" }],
+    expectedUpdatedAt: "2026-07-12T01:00:00.000Z",
+  });
   expect(screen.queryByRole("article", { name: "planner" })).toBeNull();
 
-  fireEvent.click(screen.getByRole("button", { name: "Save subagents" }));
-  await waitFor(() => expect(postBodies(fetcher)).toHaveLength(1));
-  expect(postBodies(fetcher)[0].subagents).toEqual([{ name: "reviewer", description: "Reviews a plan and its tests" }]);
-
-  // The second save starts from the response's baseline, not the stale load.
   fireEvent.click(screen.getByRole("button", { name: "Clear all" }));
   fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Clear all" }));
+  await waitFor(() => expect(postBodies(fetcher)).toHaveLength(3));
+  expect(postBodies(fetcher)[2]).toEqual({ subagents: [], expectedUpdatedAt: "2026-07-12T02:00:00.000Z" });
   expect(screen.getByText(/No roles configured/)).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "Save subagents" }));
-  await waitFor(() => expect(postBodies(fetcher)).toHaveLength(2));
-  expect(postBodies(fetcher)[1]).toEqual({ subagents: [], expectedUpdatedAt: "2026-07-12T01:00:00.000Z" });
 });
 
-it("keeps unsaved edits and explains a 409 conflict, then reloads the latest configuration", async () => {
+it("keeps the dialog open with edits on a 409 conflict and reloads the latest configuration", async () => {
   const fetcher = vi.fn(async (_url: string, init?: RequestInit) => {
     if (init?.method === "POST") {
       return Response.json({ error: "This Agent was changed elsewhere", code: "agent_conflict" }, { status: 409 });
@@ -146,23 +167,21 @@ it("keeps unsaved edits and explains a 409 conflict, then reloads the latest con
   fireEvent.click(within(screen.getByRole("article", { name: "reviewer" })).getByRole("button", { name: "Edit reviewer" }));
   fireEvent.change(screen.getByLabelText("Description"), { target: { value: "My unsaved edit" } });
   fireEvent.click(screen.getByRole("button", { name: "Save role" }));
-  expect(screen.getByText("My unsaved edit")).toBeTruthy();
 
-  fireEvent.click(screen.getByRole("button", { name: "Save subagents" }));
   const conflict = await screen.findByRole("alert");
   expect(conflict.textContent).toContain(
     "This Agent was changed in another window or by another member. Reload the latest configuration before saving.",
   );
-  // The user's edit survives the refusal.
-  expect(screen.getByText("My unsaved edit")).toBeTruthy();
+  // The dialog stays open and preserves the user's edited input.
+  expect((screen.getByLabelText("Description") as HTMLTextAreaElement).value).toBe("My unsaved edit");
 
   fireEvent.click(screen.getByRole("button", { name: "Reload latest configuration" }));
   await waitFor(() => expect(screen.getByText("Server copy")).toBeTruthy());
-  expect(screen.queryByText("My unsaved edit")).toBeNull();
+  expect(screen.queryByRole("dialog")).toBeNull();
   expect(screen.queryByRole("alert")).toBeNull();
 });
 
-it("stops adding roles at 32 and blocks saving while descriptions exceed their total budget", () => {
+it("stops adding roles at 32 and surfaces an over-budget warning", () => {
   const full = Array.from({ length: 32 }, (_, index) => ({ name: `role-${index}`, description: `Role ${index}` }));
   mount(agent(full));
   expect(screen.getByRole("button", { name: "Add role" })).toHaveProperty("disabled", true);
@@ -173,7 +192,6 @@ it("stops adding roles at 32 and blocks saving while descriptions exceed their t
   expect(screen.getByRole("alert").textContent).toContain(
     "All role descriptions together are limited to 8,000 characters (8,400 used).",
   );
-  expect(screen.getByRole("button", { name: "Save subagents" })).toHaveProperty("disabled", true);
 });
 
 it("reinitialises from the Agent it is given, so a fork and its source stay independent", () => {
@@ -183,42 +201,40 @@ it("reinitialises from the Agent it is given, so a fork and its source stay inde
   mount(agent([{ name: "editor", description: "Forked role" }], { id: "agent_fork", name: "Fork" }));
   expect(screen.getByRole("article", { name: "editor" })).toBeTruthy();
   expect(screen.queryByRole("article", { name: "reviewer" })).toBeNull();
-  expect(screen.getByRole("button", { name: "Save subagents" })).toHaveProperty("disabled", true);
 });
 
-it("keeps unsaved roles across a refetch and only advances the baseline when the stored roles did not change", async () => {
+it("advances the baseline while editing if a refetch only changed non-subagent fields", async () => {
   const started = agent([{ name: "reviewer", description: "Original" }]);
-  const fetcher = vi.fn(async () => Response.json(started));
+  const saved = agent([{ name: "reviewer", description: "Edited here" }], { updatedAt: "2026-07-12T04:00:00.000Z" });
+  const fetcher = vi.fn(async () => Response.json(saved));
   const { client } = mount(started, fetcher);
   fireEvent.click(within(screen.getByRole("article", { name: "reviewer" })).getByRole("button", { name: "Edit reviewer" }));
   fireEvent.change(screen.getByLabelText("Description"), { target: { value: "Edited here" } });
-  fireEvent.click(screen.getByRole("button", { name: "Save role" }));
 
   // Another section on this page saved MCP: same roles, newer version.
   await act(async () => {
     client.setQueryData(["agents", started.id], { ...started, mcpServers: [], updatedAt: "2026-07-12T03:00:00.000Z" });
     await new Promise((resolve) => setTimeout(resolve, 0)); // React Query notifies observers on a timer
   });
-  expect(screen.getByText("Edited here")).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "Save subagents" }));
+  expect((screen.getByLabelText("Description") as HTMLTextAreaElement).value).toBe("Edited here");
+  fireEvent.click(screen.getByRole("button", { name: "Save role" }));
   await waitFor(() => expect(postBodies(fetcher)).toHaveLength(1));
   expect(postBodies(fetcher)[0].expectedUpdatedAt).toBe("2026-07-12T03:00:00.000Z");
 });
 
-it("keeps the stale baseline when another window changed the roles, so the Host refuses the save", async () => {
+it("keeps the stale baseline while editing when another window changed the roles, so the Host refuses the save", async () => {
   const started = agent([{ name: "reviewer", description: "Original" }]);
   const fetcher = vi.fn(async () => Response.json(started));
   const { client } = mount(started, fetcher);
   fireEvent.click(within(screen.getByRole("article", { name: "reviewer" })).getByRole("button", { name: "Edit reviewer" }));
   fireEvent.change(screen.getByLabelText("Description"), { target: { value: "Edited here" } });
-  fireEvent.click(screen.getByRole("button", { name: "Save role" }));
 
   await act(async () => {
     client.setQueryData(["agents", started.id], agent([{ name: "reviewer", description: "Edited elsewhere" }], { updatedAt: "2026-07-12T04:00:00.000Z" }));
     await new Promise((resolve) => setTimeout(resolve, 0));
   });
-  expect(screen.getByText("Edited here")).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "Save subagents" }));
+  expect((screen.getByLabelText("Description") as HTMLTextAreaElement).value).toBe("Edited here");
+  fireEvent.click(screen.getByRole("button", { name: "Save role" }));
   await waitFor(() => expect(postBodies(fetcher)).toHaveLength(1));
   expect(postBodies(fetcher)[0].expectedUpdatedAt).toBe("2026-07-12T00:00:00.000Z");
 });
@@ -233,9 +249,41 @@ it("does not let a stale Agent entry undo a save it has already made", async () 
   fireEvent.change(screen.getByLabelText("Role name"), { target: { value: "fact-checker" } });
   fireEvent.change(screen.getByLabelText("Description"), { target: { value: "Checks claims" } });
   fireEvent.click(screen.getByRole("button", { name: "Save role" }));
-  fireEvent.click(screen.getByRole("button", { name: "Save subagents" }));
   await waitFor(() => expect(postBodies(fetcher)).toHaveLength(1));
   await new Promise((resolve) => setTimeout(resolve, 0));
   expect(screen.getByRole("article", { name: "fact-checker" })).toBeTruthy();
-  expect(screen.getByRole("button", { name: "Save subagents" })).toHaveProperty("disabled", true);
+});
+
+it("keeps the existing role and shows the section conflict alert when Delete hits 409", async () => {
+  const fetcher = vi.fn(async (_url: string, init?: RequestInit) => {
+    if (init?.method === "POST") {
+      return Response.json({ error: "Changed elsewhere", code: "agent_conflict" }, { status: 409 });
+    }
+    return Response.json(agent([{ name: "reviewer", description: "Server copy" }], { updatedAt: "2026-07-12T02:00:00.000Z" }));
+  });
+  mount(agent([{ name: "reviewer", description: "Local copy" }]), fetcher);
+
+  fireEvent.click(within(screen.getByRole("article", { name: "reviewer" })).getByRole("button", { name: "Delete reviewer" }));
+  fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Delete" }));
+
+  const conflict = await screen.findByRole("alert");
+  expect(conflict.textContent).toContain("Reload the latest configuration before saving.");
+  expect(screen.getByRole("article", { name: "reviewer" })).toBeTruthy();
+
+  fireEvent.click(screen.getByRole("button", { name: "Reload latest configuration" }));
+  await waitFor(() => expect(screen.getByText("Server copy")).toBeTruthy());
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+it("keeps the dialog open and shows the server error when saving a role fails", async () => {
+  const fetcher = vi.fn(async () => Response.json({ error: "Upstream validation failed" }, { status: 500 }));
+  mount(agent([{ name: "reviewer", description: "Original" }]), fetcher);
+
+  fireEvent.click(within(screen.getByRole("article", { name: "reviewer" })).getByRole("button", { name: "Edit reviewer" }));
+  fireEvent.change(screen.getByLabelText("Description"), { target: { value: "Edited description" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save role" }));
+
+  const alert = await screen.findByRole("alert");
+  expect(alert.textContent).toContain("Upstream validation failed");
+  expect((screen.getByLabelText("Description") as HTMLTextAreaElement).value).toBe("Edited description");
 });
