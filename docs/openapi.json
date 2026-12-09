@@ -2624,7 +2624,8 @@
               "enum": [
                 "openai-completions",
                 "openai-responses",
-                "anthropic-messages"
+                "anthropic-messages",
+                "google-generative-ai"
               ]
             },
             "required": true,
@@ -2841,7 +2842,8 @@
                     "enum": [
                       "openai-completions",
                       "openai-responses",
-                      "anthropic-messages"
+                      "anthropic-messages",
+                      "google-generative-ai"
                     ]
                   },
                   "model": {
@@ -3319,7 +3321,8 @@
                             "enum": [
                               "openai-completions",
                               "openai-responses",
-                              "anthropic-messages"
+                              "anthropic-messages",
+                              "google-generative-ai"
                             ]
                           },
                           "baseUrl": {
@@ -3593,7 +3596,8 @@
                     "enum": [
                       "openai-completions",
                       "openai-responses",
-                      "anthropic-messages"
+                      "anthropic-messages",
+                      "google-generative-ai"
                     ]
                   },
                   "baseUrl": {
@@ -3746,7 +3750,8 @@
                       "enum": [
                         "openai-completions",
                         "openai-responses",
-                        "anthropic-messages"
+                        "anthropic-messages",
+                        "google-generative-ai"
                       ]
                     },
                     "baseUrl": {
@@ -4163,7 +4168,8 @@
                     "enum": [
                       "openai-completions",
                       "openai-responses",
-                      "anthropic-messages"
+                      "anthropic-messages",
+                      "google-generative-ai"
                     ]
                   },
                   "baseUrl": {
@@ -4440,7 +4446,8 @@
                     "enum": [
                       "openai-completions",
                       "openai-responses",
-                      "anthropic-messages"
+                      "anthropic-messages",
+                      "google-generative-ai"
                     ]
                   },
                   "baseUrl": {

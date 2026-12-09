@@ -1,5 +1,6 @@
 import OpenAI from "openai";
 import Anthropic from "@anthropic-ai/sdk";
+import { GoogleGenAI, type Model as GeminiModel } from "@google/genai";
 import {
   createModels,
   InMemoryCredentialStore,
@@ -11,6 +12,7 @@ import {
   type CustomProviderDefinition,
   type CustomModelDefinition,
 } from "./custom-provider.js";
+import { withScopedGlobalFetch } from "./scoped-global-fetch.js";
 
 export class ModelDiscoveryError extends Error {}
 const invalidResponse = () =>
@@ -19,8 +21,20 @@ const MAX_MODELS = 2000;
 const MAX_PAGES = 20;
 const MAX_RESPONSE_BYTES = 2 * 1024 * 1024;
 
+type ListPage = Record<string, unknown> | null;
+const listPage = (body: ListPage) =>
+  !!body &&
+  Array.isArray(body.data) &&
+  (body.has_more === undefined || typeof body.has_more === "boolean") &&
+  !(body.has_more === true && body.data.length === 0);
+// Gemini omits empty repeated fields, so `{}` is a valid empty last page.
+const geminiListPage = (body: ListPage) =>
+  !!body &&
+  (body.nextPageToken === undefined || (typeof body.nextPageToken === "string" && Array.isArray(body.models))) &&
+  (body.models === undefined || Array.isArray(body.models));
+
 /** Model-list payloads are bounded before the SDK parses untrusted JSON. */
-function boundedFetch(requestFetch: typeof fetch): typeof fetch {
+function boundedFetch(requestFetch: typeof fetch, valid: (body: ListPage) => boolean = listPage): typeof fetch {
   return async (input, init) => {
     const response = await requestFetch(input, init);
     const reader = response.body?.getReader();
@@ -43,19 +57,13 @@ function boundedFetch(requestFetch: typeof fetch): typeof fetch {
     }
     const bytes = Buffer.concat(chunks);
     if (response.ok) {
-      let body: { data?: unknown; has_more?: unknown };
+      let body: ListPage;
       try {
         body = JSON.parse(bytes.toString("utf8"));
       } catch {
         throw invalidResponse();
       }
-      if (
-        !body ||
-        !Array.isArray(body.data) ||
-        (body.has_more !== undefined && typeof body.has_more !== "boolean") ||
-        (body.has_more === true && body.data.length === 0)
-      )
-        throw invalidResponse();
+      if (typeof body !== "object" || Array.isArray(body) || !valid(body)) throw invalidResponse();
     }
     return new Response(bytes, {
       status: response.status,
@@ -120,6 +128,59 @@ function modelDefinition(raw: unknown): CustomModelDefinition {
   };
 }
 
+/** Gemini lists embedding and media models too; keep generateContent models. */
+function geminiModels(models: GeminiModel[]): unknown[] {
+  return models
+    .filter(model => !model.supportedActions || model.supportedActions.includes("generateContent"))
+    .map(model => ({
+      id: model.name?.replace(/^models\//, ""),
+      display_name: model.displayName,
+      max_input_tokens: model.inputTokenLimit,
+      max_output_tokens: model.outputTokenLimit,
+      reasoning: model.thinking,
+    }));
+}
+
+/** Raw model items per page, listed and paginated by each vendor's SDK. */
+async function* vendorPages(
+  definition: CustomProviderDefinition,
+  apiKey: string,
+  requestFetch: typeof fetch,
+  signal: AbortSignal | undefined,
+): AsyncGenerator<unknown[]> {
+  if (definition.api === "google-generative-ai") {
+    // Same URL contract as Pi's Gemini adapter: the Base URL carries the version.
+    const client = new GoogleGenAI({
+      apiKey,
+      httpOptions: { baseUrl: definition.baseUrl, apiVersion: "", timeout: 20_000 },
+    });
+    const fetch = boundedFetch(requestFetch, geminiListPage);
+    const pager = await withScopedGlobalFetch(fetch, () =>
+      client.models.list({ config: { pageSize: 100, abortSignal: signal } }),
+    );
+    while (true) {
+      yield geminiModels(pager.page);
+      if (!pager.hasNextPage()) return;
+      await withScopedGlobalFetch(fetch, () => pager.nextPage());
+    }
+  }
+  const config = {
+    apiKey,
+    baseURL: definition.baseUrl,
+    fetch: boundedFetch(requestFetch),
+    maxRetries: 0,
+    timeout: 20_000,
+  };
+  const firstPage =
+    definition.api === "anthropic-messages"
+      ? await new Anthropic(config).models.list({ limit: 100 }, { signal })
+      : await new OpenAI(config).models.list({ signal });
+  for await (const page of firstPage.iterPages()) {
+    if (!Array.isArray(page.data)) throw invalidResponse();
+    yield page.data;
+  }
+}
+
 /** Pi manages discovery/credentials/catalog state; vendor SDKs own list requests
  * and pagination. Only IDs returned by this endpoint enter the resulting list. */
 export async function discoverCustomProviderModels(
@@ -145,30 +206,15 @@ export async function discoverCustomProviderModels(
           throw new ModelDiscoveryError(
             "An API key is required to fetch models.",
           );
-        const config = {
-          apiKey: credential.key,
-          baseURL: definition.baseUrl,
-          fetch: boundedFetch(requestFetch),
-          maxRetries: 0,
-          timeout: 20_000,
-        };
-        const firstPage =
-          definition.api === "anthropic-messages"
-            ? await new Anthropic(config).models.list(
-                { limit: 100 },
-                { signal },
-              )
-            : await new OpenAI(config).models.list({ signal });
         const discovered = new Map<string, Model<Api>>();
         let pageCount = 0;
         let itemCount = 0;
-        for await (const page of firstPage.iterPages()) {
+        for await (const page of vendorPages(definition, credential.key, requestFetch, signal)) {
           if (++pageCount > MAX_PAGES)
             throw new ModelDiscoveryError(
               "The endpoint returned too many model pages.",
             );
-          if (!Array.isArray(page.data)) throw invalidResponse();
-          for (const raw of page.data) {
+          for (const raw of page) {
             if (++itemCount > MAX_MODELS)
               throw new ModelDiscoveryError(
                 "The endpoint returned too many models. Use a smaller provider catalog.",

@@ -12,9 +12,11 @@ import {
 import { openAICompletionsApi } from "@earendil-works/pi-ai/api/openai-completions.lazy";
 import { openAIResponsesApi } from "@earendil-works/pi-ai/api/openai-responses.lazy";
 import { anthropicMessagesApi } from "@earendil-works/pi-ai/api/anthropic-messages.lazy";
+import { googleGenerativeAIApi } from "@earendil-works/pi-ai/api/google-generative-ai.lazy";
 import type { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import { resolveCustomModel } from "./custom-capabilities.js";
 import { safeCustomProviderStream } from "./custom-provider-errors.js";
+import { withScopedGlobalFetch } from "./scoped-global-fetch.js";
 
 import { type CustomProviderProtocol } from "./custom-provider-protocols.js";
 export {
@@ -57,15 +59,22 @@ export function createCustomProvider(
     "openai-completions": openAICompletionsApi,
     "openai-responses": openAIResponsesApi,
     "anthropic-messages": anthropicMessagesApi,
+    "google-generative-ai": googleGenerativeAIApi,
   };
   const native = factories[definition.api]();
+  // Pi 0.83's Google adapter rejects options.fetch; scope the global instead.
+  const google = definition.api === "google-generative-ai";
   // Only inject Host transport policy. Pi owns serialization, auth headers,
   // tool calls, streaming and error interpretation for both probes and Turns.
   const api: ProviderStreams = {
     stream: (model, context, options) =>
-      safeCustomProviderStream(requestFetch, fetch => native.stream(model, context, { ...options, fetch })),
+      safeCustomProviderStream(requestFetch, fetch => google
+        ? withScopedGlobalFetch(fetch, () => native.stream(model, context, { ...options, fetch: undefined }))
+        : native.stream(model, context, { ...options, fetch })),
     streamSimple: (model, context, options) =>
-      safeCustomProviderStream(requestFetch, fetch => native.streamSimple(model, context, { ...options, fetch })),
+      safeCustomProviderStream(requestFetch, fetch => google
+        ? withScopedGlobalFetch(fetch, () => native.streamSimple(model, context, { ...options, fetch: undefined }))
+        : native.streamSimple(model, context, { ...options, fetch })),
   };
   const models = definition.models.map(model => resolveCustomModel(definition, model).model);
   return createProvider({
@@ -113,7 +122,9 @@ export async function testCustomProvider(
           { role: "user", content: "Reply with OK.", timestamp: Date.now() },
         ],
       },
-      { maxTokens: 128, reasoning: getSupportedThinkingLevels(model).filter(level => level !== "off").at(-1), signal: AbortSignal.timeout(30_000) },
+      // Gemini counts thinking inside maxOutputTokens, so a small cap can end
+      // before any visible output; let Pi use the model's own ceiling instead.
+      { maxTokens: definition.api === "google-generative-ai" ? undefined : 128, reasoning: getSupportedThinkingLevels(model).filter(level => level !== "off").at(-1), signal: AbortSignal.timeout(30_000) },
     );
     if (
       reply.stopReason === "error" ||

@@ -166,9 +166,12 @@ Official sources: [GLM-5.3](https://docs.bigmodel.cn/cn/guide/models/text/glm-5.
 ## User-owned providers
 
 The console's **Models** page configures Tenant-owned providers. Choose OpenAI
-Chat Completions (`openai-completions`), OpenAI Responses (`openai-responses`), or
-Anthropic Messages (`anthropic-messages`), enter a public HTTP or HTTPS Base URL and API
-key, then click **Fetch models**. The searchable list contains only models
+Chat Completions (`openai-completions`), OpenAI Responses (`openai-responses`),
+Anthropic Messages (`anthropic-messages`), or Google Gemini (`google-generative-ai`),
+enter a public HTTP or HTTPS Base URL and API key, then click **Fetch models**.
+A Gemini Base URL must include the API version path, for example
+`https://generativelanguage.googleapis.com/v1beta`; the key is sent as
+`x-goog-api-key`. The searchable list contains only models
 returned by that endpoint using those credentials. Select up to ten models.
 Changing the endpoint, protocol or API key clears fetched results and selections;
 refreshing the list drops selected IDs no longer returned. Fetch failures and
@@ -272,7 +275,9 @@ model using Pi. It may incur provider charges. A test proves that these inferenc
 requests work, not that every tool, image or reasoning feature is supported.
 The probe uses the model's current default (highest supported) thinking level.
 Pi may expand the requested token ceiling to accommodate an Anthropic thinking
-budget; it remains one explicit request per selected model, not a per-level sweep.
+budget. Gemini counts thinking inside its output limit, so Gemini probes use the
+model's own output ceiling instead of the small fixed cap. It remains one explicit
+request per selected model, not a per-level sweep.
 Only a successful test permits saving; changing any configuration or waiting
 more than fifteen minutes requires another test. Saved keys are never returned
 to the browser; a blank key during an edit retains the stored key.
@@ -288,18 +293,27 @@ Turn. Built-in selections continue to use the Host's Pi configuration.
 
 Discovery uses Pi's `createProvider({ fetchModels })` and `Models.refresh()`.
 The callback delegates model listing, authentication headers and pagination to
-the official OpenAI/Anthropic SDKs already used by this Pi version. OpenAI
-protocols call `<Base URL>/models`; Anthropic calls `<Base URL>/v1/models`.
+the official OpenAI/Anthropic/Google GenAI SDKs already used by this Pi version.
+OpenAI protocols and Gemini call `<Base URL>/models`; Anthropic calls
+`<Base URL>/v1/models`. Gemini results keep only models whose
+`supportedGenerationMethods` include `generateContent`, with the `models/` prefix
+removed; Gemini does not report image input, so enable it per model when needed.
 Discovery does not run inference or prove a returned model can complete a Turn;
 the separate Pi inference test remains required. Each discovery has a 30-second
 deadline, bounded response size and model/page counts, and an isolated in-memory
 Pi catalog. No endpoint list is substituted from Pi's bundled catalog.
 
 Protocols requiring OAuth, cloud identities, deployment-specific credentials or
-a custom transport are not offered by this API-key form. The current three protocols
-support Pi's injectable fetch, which lets Host enforce public-address DNS
-resolution at socket connection time, reject redirects and avoid credential
-leaks in upstream error bodies. Custom-provider discovery, connection tests and
+a custom transport are not offered by this API-key form. The OpenAI and Anthropic
+protocols support Pi's injectable fetch, which lets Host enforce public-address DNS
+resolution at socket connection time and reject redirects. Upstream error
+status and messages (bounded to 2,000 characters) are shown to the Tenant as
+returned by its own endpoint. Pi 0.83's Gemini adapter rejects an injected fetch
+and `@google/genai` 1.52 calls the global `fetch`, so the Adapter routes only
+requests started inside a custom Gemini call to the same Host transport with an
+`AsyncLocalStorage` scope (`scoped-global-fetch.ts`); every other global `fetch`
+caller is unaffected. Pi 1.6+ forwards `options.fetch` to `@google/genai`, so the
+scope can be removed after a Pi upgrade. Custom-provider discovery, connection tests and
 inference share a dedicated HTTP/HTTPS dispatcher. When `OMA_PROVIDER_PROXY_URL`
 is absent, it inherits the first non-empty Host setting in this order:
 `OMA_PROXY_URL`, `HTTPS_PROXY`, `https_proxy`, `HTTP_PROXY`, `http_proxy`.

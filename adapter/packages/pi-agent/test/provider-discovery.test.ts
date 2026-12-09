@@ -165,4 +165,47 @@ describe("endpoint discovery through Pi refresh and vendor SDKs", () => {
       ),
     ).rejects.toBeInstanceOf(ModelDiscoveryError);
   });
+  describe("Google Gemini", () => {
+    const gemini = { ...definition, api: "google-generative-ai" as const, baseUrl: "https://gemini.example.com/v1beta" };
+    it("lists generateContent models across pages with the Gemini SDK", async () => {
+      const request = vi.fn<typeof fetch>(async (url, init) => {
+        const target = new URL(String(url));
+        expect(`${target.origin}${target.pathname}`).toBe("https://gemini.example.com/v1beta/models");
+        expect(target.searchParams.get("pageSize")).toBe("100");
+        expect(new Headers(init?.headers).get("x-goog-api-key")).toBe("!literal-secret");
+        return target.searchParams.get("pageToken") === "next"
+          ? Response.json({ models: [{ name: "models/gemini-lite", supportedGenerationMethods: ["generateContent"] }] })
+          : Response.json({
+              models: [
+                { name: "models/gemini-pro", displayName: "Gemini Pro", inputTokenLimit: 1048576, outputTokenLimit: 65536, thinking: true, supportedGenerationMethods: ["generateContent", "countTokens"] },
+                { name: "models/text-embedding", supportedGenerationMethods: ["embedContent"] },
+              ],
+              nextPageToken: "next",
+            });
+      });
+      const result = await discoverCustomProviderModels(gemini, request);
+      expect(result).toEqual([
+        expect.objectContaining({ id: "gemini-pro", name: "Gemini Pro", contextWindow: 1048576, maxTokens: 65536, reasoning: true, reasoningSource: "upstream" }),
+        expect.objectContaining({ id: "gemini-lite", name: "gemini-lite", reasoningSource: "default" }),
+      ]);
+      expect(request).toHaveBeenCalledTimes(2);
+    });
+    it("accepts Gemini's empty list encoding", async () => {
+      await expect(discoverCustomProviderModels(gemini, async () => Response.json({}))).resolves.toEqual([]);
+    });
+    it.each([
+      [{ models: {} }],
+      [{ nextPageToken: "next" }],
+      [[]],
+    ])("rejects an invalid Gemini model list %j", async (body) => {
+      await expect(discoverCustomProviderModels(gemini, async () => Response.json(body))).rejects.toThrow("valid model list");
+    });
+    it("reports Gemini HTTP errors as discovery failures", async () => {
+      const error = await discoverCustomProviderModels(gemini, async () =>
+        Response.json({ error: { code: 403, message: "API key not valid", status: "PERMISSION_DENIED" } }, { status: 403 }),
+      ).catch((error) => error as Error);
+      expect(error).toBeInstanceOf(ModelDiscoveryError);
+      expect((error as Error).message).toContain("API key not valid");
+    });
+  });
 });

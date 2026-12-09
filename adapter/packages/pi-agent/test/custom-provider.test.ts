@@ -298,4 +298,63 @@ describe("Pi custom providers", () => {
       expect(request).toHaveBeenCalledOnce();
     },
   );
+  describe("Google Gemini protocol", () => {
+    const gemini: CustomProviderDefinition = {
+      ...definition,
+      api: "google-generative-ai",
+      baseUrl: "https://gemini.example.com/v1beta",
+      models: [{ ...definition.models[0], id: "gemini-2.5-flash", name: "Gemini" }],
+    };
+    const reply = (text: string) => new Response(
+      `data: ${JSON.stringify({ candidates: [{ content: { role: "model", parts: [{ text }] }, finishReason: "STOP" }], usageMetadata: { promptTokenCount: 3, candidatesTokenCount: 1 } })}\n\n`,
+      { headers: { "Content-Type": "text/event-stream" } },
+    );
+    it("sends Pi's native Gemini request through the Host fetch only", async () => {
+      const global = vi.fn<typeof fetch>(async () => new Response("unexpected", { status: 599 }));
+      vi.stubGlobal("fetch", global);
+      try {
+        const request = vi.fn<typeof fetch>(async (url, init) => {
+          expect(String(url)).toBe("https://gemini.example.com/v1beta/models/gemini-2.5-flash:streamGenerateContent?alt=sse");
+          expect(new Headers(init?.headers).get("x-goog-api-key")).toBe("!literal-key");
+          expect(JSON.parse(String(init?.body)).contents).toEqual([{ role: "user", parts: [{ text: "Reply with OK." }] }]);
+          // A Host transport built on the global fetch must not recurse.
+          await fetch("https://unrelated.example.com");
+          return reply("OK");
+        });
+        await testCustomProvider(gemini, request);
+        expect(request).toHaveBeenCalledOnce();
+        expect(global).toHaveBeenCalledOnce();
+        expect(String(global.mock.calls[0][0])).toBe("https://unrelated.example.com");
+        await fetch("https://after.example.com");
+        expect(global).toHaveBeenCalledTimes(2);
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    });
+    it("keeps concurrent Gemini Turns on their own provider transport", async () => {
+      const current = await runtime();
+      const a = vi.fn<typeof fetch>(async () => reply("A"));
+      const b = vi.fn<typeof fetch>(async () => reply("B"));
+      await registerCustomProvider(current, { ...gemini, id: "custom-a" }, a);
+      await registerCustomProvider(current, { ...gemini, id: "custom-b" }, b);
+      const context = { messages: [{ role: "user" as const, content: "Hi", timestamp: 0 }] };
+      const [first, second] = await Promise.all([
+        current.completeSimple(current.getModel("custom-a", "gemini-2.5-flash")!, context),
+        current.completeSimple(current.getModel("custom-b", "gemini-2.5-flash")!, context),
+      ]);
+      expect(first.content).toEqual([expect.objectContaining({ text: "A" })]);
+      expect(second.content).toEqual([expect.objectContaining({ text: "B" })]);
+      expect(a).toHaveBeenCalledOnce();
+      expect(b).toHaveBeenCalledOnce();
+    });
+    it("surfaces Gemini HTTP errors from the Host transport", async () => {
+      const current = await runtime();
+      await registerCustomProvider(current, gemini, async () => Response.json(
+        { error: { code: 403, message: "API key not valid", status: "PERMISSION_DENIED" } }, { status: 403 },
+      ));
+      const result = await current.completeSimple(current.getModel(gemini.id, "gemini-2.5-flash")!, { messages: [{ role: "user", content: "Hi", timestamp: 0 }] }, { maxRetries: 0 });
+      expect(result.stopReason).toBe("error");
+      expect(result.errorMessage).toBe("The provider rejected this request (HTTP 403): API key not valid");
+    });
+  });
 });
