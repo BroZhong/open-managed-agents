@@ -21,6 +21,15 @@ test("database migrations have unique ordered prefixes", () => {
   }
 });
 
+test("the Web console revalidates index.html and caches hashed bundles", () => {
+  const dockerfile = readFileSync(new URL("deploy/Dockerfile.web", root), "utf8");
+  const nginx = readFileSync(new URL("deploy/web-nginx.conf", root), "utf8");
+
+  assert.match(dockerfile, /COPY deploy\/web-nginx\.conf \/etc\/nginx\/conf\.d\/default\.conf/);
+  assert.match(nginx, /location \/assets\/ \{[^}]*Cache-Control "public, max-age=31536000, immutable";[^}]*try_files \$uri =404;/);
+  assert.match(nginx, /location \/ \{[^}]*Cache-Control "no-cache";[^}]*try_files \$uri \$uri\/ \/index\.html;/);
+});
+
 test("the public API prefix bypasses the Web SPA fallback", () => {
   const dockerfile = readFileSync(new URL("deploy/Dockerfile.web", root), "utf8");
   const manifest = readFileSync(new URL("deploy/k8s.yaml", root), "utf8");
