@@ -52,6 +52,9 @@ importers:
       '@earendil-works/pi-coding-agent':
         specifier: 0.83.0
         version: 0.83.0(ws@8.21.0)(zod@4.4.3)
+      '@google/genai':
+        specifier: 1.52.0
+        version: 1.52.0
       '@open-managed-agents/adapter-core':
         specifier: file:../core
         version: link:../core

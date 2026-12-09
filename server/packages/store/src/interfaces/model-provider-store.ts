@@ -2,7 +2,7 @@ export interface ModelProviderRecord {
   id: string;
   tenantId: string;
   name: string;
-  api: "openai-completions" | "openai-responses" | "anthropic-messages";
+  api: "openai-completions" | "openai-responses" | "anthropic-messages" | "google-generative-ai";
   baseUrl: string;
   encryptedApiKey: string;
   models: {

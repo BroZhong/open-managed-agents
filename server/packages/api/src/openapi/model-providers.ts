@@ -1,7 +1,7 @@
 import { createRoute, z } from "@hono/zod-openapi";
 import { ThinkingOptionsSchema } from "../lib/thinking-options.js";
 const text = z.string().trim().min(1).max(200);
-const protocol = z.enum(["openai-completions", "openai-responses", "anthropic-messages"]);
+const protocol = z.enum(["openai-completions", "openai-responses", "anthropic-messages", "google-generative-ai"]);
 export const ProviderModelSchema = z
   .object({
     id: text,

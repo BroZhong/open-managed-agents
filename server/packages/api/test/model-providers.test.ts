@@ -183,6 +183,26 @@ describe("Tenant provider configuration", () => {
       expect(body).toContain(detail);
     },
   );
+  it("routes Gemini probes and discovery through the Host provider transport", async () => {
+    const service = new ModelProviderService(createMemoryStores().modelProviderStore, "ab".repeat(32));
+    const gemini: ProviderInput = { ...input, api: "google-generative-ai", baseUrl: "https://example.com/v1beta", models: [{ ...input.models[0], id: "gemini-2.5-flash" }] };
+    const request = vi.fn<typeof fetch>(async (url) => String(url).includes(":streamGenerateContent")
+      ? new Response(`data: ${JSON.stringify({ candidates: [{ content: { role: "model", parts: [{ text: "OK" }] }, finishReason: "STOP" }] })}\n\n`, { headers: { "content-type": "text/event-stream" } })
+      : Response.json({ models: [{ name: "models/gemini-2.5-flash", supportedGenerationMethods: ["generateContent"] }] }));
+    vi.stubGlobal("fetch", request);
+    await expect(service.test("a", gemini)).resolves.toMatchObject({ verificationToken: expect.any(String) });
+    const { data } = await service.discover("a", gemini);
+    expect(data.map((model) => model.id)).toEqual(["gemini-2.5-flash"]);
+    expect(request.mock.calls.map(([url]) => new URL(String(url)).pathname)).toEqual([
+      "/v1beta/models/gemini-2.5-flash:streamGenerateContent",
+      "/v1beta/models",
+    ]);
+    for (const [, init] of request.mock.calls) {
+      // providerFetch adds both; their presence proves the SSRF-guarded route.
+      expect(init).toMatchObject({ redirect: "error", dispatcher: expect.anything() });
+      expect(new Headers(init?.headers).get("x-goog-api-key")).toBe(input.apiKey);
+    }
+  });
   it("reports explicit thinking-parameter rejection with upstream detail without retrying or confusing authentication failures", async () => {
     const stores = createMemoryStores();
     const service = new ModelProviderService(stores.modelProviderStore, "ab".repeat(32));
@@ -321,7 +341,7 @@ describe("Tenant provider configuration", () => {
     });
     const protocols = await app.request("/v1/model-providers/protocols");
     const protocolData = await protocols.json();
-    expect(protocolData.protocols).toHaveLength(3);
+    expect(protocolData.protocols).toHaveLength(4);
     expect(protocolData.models).toBeUndefined();
     const request = () =>
       app.request("/v1/model-providers/discover", {

@@ -265,6 +265,7 @@ function ProviderEditor({
                 { id: "openai-completions", name: "OpenAI Chat Completions" },
                 { id: "openai-responses", name: "OpenAI Responses" },
                 { id: "anthropic-messages", name: "Anthropic Messages" },
+                { id: "google-generative-ai", name: "Google Gemini" },
               ]
             ).map((protocol) => (
               <option key={protocol.id} value={protocol.id}>
@@ -283,7 +284,9 @@ function ProviderEditor({
               placeholder={
                 form.api === "anthropic-messages"
                   ? "https://api.anthropic.com"
-                  : "https://api.example.com/v1"
+                  : form.api === "google-generative-ai"
+                    ? "https://generativelanguage.googleapis.com/v1beta"
+                    : "https://api.example.com/v1"
               }
             />
           </label>
