@@ -260,7 +260,9 @@ describe("Pi custom providers", () => {
               { type: "message_stop" },
             ];
       const request = vi.fn<typeof fetch>(async (url, init) => {
-        expect(String(url)).toBe(
+        // Pi 1.10 sends Anthropic messages through the SDK's beta endpoint.
+        const requestUrl = new URL(String(url));
+        expect(requestUrl.origin + requestUrl.pathname).toBe(
           api === "openai-responses"
             ? "https://models.example.com/v1/responses"
             : "https://models.example.com/v1/messages",

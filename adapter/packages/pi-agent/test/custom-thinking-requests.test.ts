@@ -90,8 +90,8 @@ describe("custom thinking through unmodified Pi requests", () => {
   it.each([
     ["openai-responses", "openai", "gpt-5.6-sol", "max"],
     ["anthropic-messages", "anthropic", "claude-opus-4-7", "max"],
-    ["anthropic-messages", "anthropic", "claude-sonnet-4-5", "high"],
-    ["openai-completions", "deepseek", "deepseek-v4-flash", "max"],
+    ["anthropic-messages", "anthropic", "claude-haiku-4-5", "high"],
+    ["openai-completions", "deepseek", "deepseek-flash", "max"],
   ] as const)("uses %s reference %s/%s while preserving actual tenant identity", async (api, provider, modelId, level) => {
     const configured = { ...definition, capabilityReference: { provider, modelId } };
     const { models, model, requests } = await controlled(api, configured);

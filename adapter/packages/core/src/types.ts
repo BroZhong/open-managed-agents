@@ -234,10 +234,17 @@ interface BaseEvent {
   timestamp: string;
 }
 
+/**
+ * Versioned runtime records are opaque to the Host; the Pi Adapter validates
+ * and replays them. Records written before the Pi 1.10 upgrade carry
+ * `pi@0.83.0` and remain readable.
+ */
+export type PiContextSdk = "pi@0.83.0" | "pi@1.10.0";
+
 /** Versioned runtime records are opaque to the Host; the Pi Adapter validates/replays them. */
 export interface AgentContextStartEvent extends BaseEvent {
   type: "agent.context_start";
-  sdk: "pi@0.83.0";
+  sdk: PiContextSdk;
   turnId: string;
   inputEventId?: string;
   /**
@@ -252,7 +259,7 @@ export interface AgentContextStartEvent extends BaseEvent {
 
 export interface AgentContextEntryEvent extends BaseEvent {
   type: "agent.context_entry";
-  sdk: "pi@0.83.0";
+  sdk: PiContextSdk;
   turnId: string;
   inputEventId?: string;
   entry: unknown;

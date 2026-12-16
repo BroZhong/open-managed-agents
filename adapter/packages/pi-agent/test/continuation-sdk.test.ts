@@ -18,7 +18,7 @@ describe("structured SDK continuation", () => {
     { error: '401: {"type":"invalid_authentication_error","message":"Invalid API key"}', failures: 1, requests: 1, recovered: false },
     { error: '429: {"code":"AccountQuotaExceeded","message":"You have exceeded the 5-hour usage quota."}', failures: 1, requests: 1, recovered: false },
   ])("preserves completed tools: $error ($failures failures, recovered=$recovered)", async (scenario) => {
-    const model = getModel("anthropic", "claude-sonnet-4-5")!;
+    const model = getModel("anthropic", "claude-haiku-4-5")!;
     const settingsManager = SettingsManager.inMemory({ retry: { enabled: scenario.retryEnabled ?? true, maxRetries: 1, baseDelayMs: 1 }, compaction: { enabled: false } });
     const resourceLoader = new DefaultResourceLoader({ cwd: "/tmp", agentDir: "/tmp/oma-sdk-continuation-no-ambient", noExtensions: true, noSkills: true, noContextFiles: true, noPromptTemplates: true, noThemes: true, settingsManager });
     await resourceLoader.reload();

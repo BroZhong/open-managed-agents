@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createAssistantMessageEventStream, type AssistantMessage, type AssistantMessageEvent } from "@earendil-works/pi-ai";
+import { createAssistantMessageEventStream, type AssistantMessage, type AssistantMessageEvent, type JsonObject } from "@earendil-works/pi-ai";
 import { getModel } from "@earendil-works/pi-ai/compat";
 import { ExecutorUnavailableError, type ToolExecutor } from "@open-managed-agents/adapter-core";
 import { createLocalToolExecutor } from "@open-managed-agents/adapter-tool-executor-local";
@@ -50,8 +50,8 @@ function streamed(partial: AssistantMessage): AssistantMessageEvent[] {
       : []);
 }
 
-const model = getModel("anthropic", "claude-sonnet-4-5")!;
-const call = (id: string, name: string, args: Record<string, unknown>) => ({ type: "toolCall" as const, id, name, arguments: args });
+const model = getModel("anthropic", "claude-haiku-4-5")!;
+const call = (id: string, name: string, args: JsonObject) => ({ type: "toolCall" as const, id, name, arguments: args });
 /** The native toolResult entries the journal recorded, by call. */
 const toolResults = (events: DurableEvent[]) => events.flatMap((event) => {
   const message = event.type === "agent.context_entry" ? (event.entry as { message?: { role?: string; toolCallId?: string; isError?: boolean; details?: unknown } }).message : undefined;

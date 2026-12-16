@@ -54,7 +54,7 @@ export class PiContextJournal {
       const isInput = entry.type === "message" && entry.message.role === "user" && !this.inputRecorded;
       if (isInput) this.inputRecorded = true;
       emit({ id: `pi_entry_${entry.id}`, type: "agent.context_entry", timestamp: entry.timestamp,
-        sdk: "pi@0.83.0", turnId: input.turnId,
+        sdk: "pi@1.10.0", turnId: input.turnId,
         ...(isInput ? { inputEventId: input.inputEventId } : {}), entry: structuredClone(entry),
         presentation: this.presentation.describe(entry) });
       this.cursor++;
@@ -92,7 +92,7 @@ export class PiContextJournal {
     if (this.failure) throw this.failure;
     const { input, manager, emit, compactionInfo } = this.options;
     this.capture();
-    // Pi 0.83.0 locates the extension event's entry by summary text. Equal
+    // Pi 1.10.0 locates the extension event's entry by summary text. Equal
     // summaries can therefore report an old ID; the append-only journal is
     // authoritative and supplies the newly appended boundary instead.
     const entry = manager.getEntries()[this.cursor];
@@ -103,7 +103,7 @@ export class PiContextJournal {
     const measured = message?.role === "assistant" && message.stopReason !== "error" && message.stopReason !== "aborted"
       ? message.usage.totalTokens || message.usage.input + message.usage.output + message.usage.cacheRead + message.usage.cacheWrite : undefined;
     const event: AgentContextEntryEvent = { id: `pi_entry_${entry.id}`, type: "agent.context_entry", timestamp: entry.timestamp,
-      sdk: "pi@0.83.0", turnId: input.turnId, entry: structuredClone(entry), ...compactionInfo(),
+      sdk: "pi@1.10.0", turnId: input.turnId, entry: structuredClone(entry), ...compactionInfo(),
       tokensBeforeSource: measured !== undefined && measured === entry.tokensBefore ? "usage" : "estimate" };
     // Recorded behind everything before it, so one flush commits the prefix
     // and the boundary. No request may use the summary until it resolves.

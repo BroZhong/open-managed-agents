@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createAgentSession, DefaultResourceLoader, ModelRuntime, SessionManager, SettingsManager } from "@earendil-works/pi-coding-agent";
-import { createAssistantMessageEventStream, type AssistantMessage, type Context } from "@earendil-works/pi-ai";
+import { createAssistantMessageEventStream, getCurrentSystemPrompt, type AssistantMessage, type TranscriptContext } from "@earendil-works/pi-ai";
 import { getModel } from "@earendil-works/pi-ai/compat";
 import type { AdapterInput, SessionEvent } from "@open-managed-agents/adapter-core";
 import { createLocalToolExecutor } from "@open-managed-agents/adapter-tool-executor-local";
@@ -31,7 +31,7 @@ vi.mock("@earendil-works/pi-coding-agent", async (original) => {
         // Model responses arrive after request dispatch. Avoid same-millisecond
         // compaction/message timestamps changing the native stale-usage branch.
         await new Promise(resolve => setTimeout(resolve, 2));
-        const summary = context.systemPrompt?.startsWith("You are a context summarization assistant") ?? false;
+        const summary = getCurrentSystemPrompt(context.messages).startsWith("You are a context summarization assistant");
         control.requests.push({ summary, context: JSON.parse(JSON.stringify(context)), options: { reasoning: options?.reasoning, maxTokens: options?.maxTokens, cacheRetention: options?.cacheRetention } });
         const failed = summary ? control.summaryFailures-- > 0 : control.overflow-- > 0;
         const message: AssistantMessage = { role: "assistant", api: model.api, provider: model.provider, model: model.id,
@@ -61,7 +61,7 @@ vi.mock("@earendil-works/pi-coding-agent", async (original) => {
     },
   };
 });
-const model = getModel("anthropic", "claude-sonnet-4-5")!;
+const model = getModel("anthropic", "claude-haiku-4-5")!;
 function seed(highUsage = true) {
   const manager = SessionManager.inMemory();
   for (let i = 0; i < 4; i++) {
@@ -72,7 +72,7 @@ function seed(highUsage = true) {
   return manager;
 }
 function records(manager: SessionManager): SessionEvent[] {
-  return manager.getEntries().map(entry => ({ id: `pi_entry_${entry.id}`, timestamp: entry.timestamp, type: "agent.context_entry", sdk: "pi@0.83.0", turnId: "seed", entry }));
+  return manager.getEntries().map(entry => ({ id: `pi_entry_${entry.id}`, timestamp: entry.timestamp, type: "agent.context_entry", sdk: "pi@1.10.0", turnId: "seed", entry }));
 }
 function input(history: SessionEvent[]): InputWithoutJournal {
   return { sessionId: "parent", turnId: "turn1", inputEventId: "input1", message: { role: "user", content: [{ type: "text", text: "continue" }] }, agent: { model: `${model.provider}/${model.id}`, system: "" }, history };
@@ -87,7 +87,7 @@ const normalize = (value: unknown) => JSON.parse(JSON.stringify(value, (key, v) 
 afterEach(() => vi.unstubAllEnvs());
 beforeEach(() => { vi.stubEnv("ANTHROPIC_API_KEY", "controlled-test-key"); control.requests = []; control.summaryFailures = 0; control.overflow = 0; control.overflowError = "prompt is too long: context window exceeded"; control.cancelSummary = false; control.toolPending = false; control.pauseSummary = false; control.onSummary = undefined; control.onAppendCompaction = undefined; control.summaryError = "503 overloaded"; });
 
-describe("Pi 0.83.0 native/platform compaction contract", () => {
+describe("Pi 1.10.0 native/platform compaction contract", () => {
   it("emits native content once and stores only selectors for the existing display protocol", async () => {
     const events = await run(input([]));
     expect(events.filter(event => ["agent.message", "agent.thinking", "agent.tool_use", "agent.tool_result", "agent.mcp_tool_use", "agent.mcp_tool_result"].includes(event.type))).toEqual([]);
@@ -161,7 +161,7 @@ describe("Pi 0.83.0 native/platform compaction contract", () => {
     // Resource-loader prompts contain per-Host paths; compare summary request in
     // full and normal model messages, which are the context recovery contract.
     expect(normalize(control.requests[0])).toEqual(normalize(nativeRequests[0]));
-    expect(normalize((control.requests[1].context as Context).messages)).toEqual(normalize((nativeRequests[1].context as Context).messages));
+    expect(normalize((control.requests[1].context as TranscriptContext).messages)).toEqual(normalize((nativeRequests[1].context as TranscriptContext).messages));
     expect(committed.some(e => e.type === "agent.context_entry" && (e.entry as {type: string}).type === "compaction")).toBe(true);
     const serialized = JSON.stringify([...history, ...events]);
     const fresh = spawnSync(process.execPath, ["--import", "tsx", "--input-type=module", "-e",
@@ -179,15 +179,17 @@ describe("Pi 0.83.0 native/platform compaction contract", () => {
   }, 15000);
 
   it.each([
-    ["413 Failed to buffer the request body: length limit exceeded", true],
-    ["413 Unsupported upload format", false],
-  ])("recovers a request-body limit through native overflow compaction: %s", async (error, recovered) => {
+    "413 Failed to buffer the request body: length limit exceeded",
+    "413 Unsupported upload format",
+  ])("recovers a request-body limit through native overflow compaction: %s", async error => {
+    // Pi 1.10 treats every HTTP 413 as a request-size overflow. The cut point
+    // splits the current Turn, so the summary takes two requests.
     control.overflow = 1;
     control.overflowError = error;
     const events = await run(input(records(seed(false))));
-    expect(control.requests.map(r => r.summary)).toEqual(recovered ? [false, true, false] : [false]);
-    expect(events.some(e => e.type === "agent.compaction" && e.status === "completed" && e.reason === "overflow")).toBe(recovered);
-    expect(events.filter(e => e.type === "session.error").map(e => e.type === "session.error" && e.error.message)).toEqual(recovered ? [] : [error]);
+    expect(control.requests.map(r => r.summary)).toEqual([false, true, true, false]);
+    expect(events.some(e => e.type === "agent.compaction" && e.status === "completed" && e.reason === "overflow")).toBe(true);
+    expect(events.filter(e => e.type === "session.error")).toEqual([]);
   });
 
   it("omits the oldest images under the request byte budget instead of compacting", async () => {
@@ -203,7 +205,7 @@ describe("Pi 0.83.0 native/platform compaction contract", () => {
     expect(events.filter(e => e.type === "session.error")).toEqual([]);
     expect(events.some(e => e.type === "agent.compaction")).toBe(false);
     expect(control.requests.map(r => r.summary)).toEqual([false]);
-    const blocks = (control.requests[0].context as Context).messages.flatMap(message => message.role === "toolResult" ? message.content : []);
+    const blocks = (control.requests[0].context as TranscriptContext).messages.flatMap(message => message.role === "toolResult" ? message.content : []);
     expect(blocks.filter(block => block.type === "image").reduce((sum, block) => sum + (block.type === "image" ? block.data.length : 0), 0)).toBe(300);
     expect(blocks).toContainEqual({ type: "text", text: "[image omitted to fit request size: /tmp/n0.png; read it again if needed]" });
     // Only the request is trimmed; durable context keeps every image.
@@ -255,10 +257,10 @@ describe("Pi 0.83.0 native/platform compaction contract", () => {
       expect(messages.filter(m => m.role === "custom")).toHaveLength(1);
       control.requests = [];
       const resumed = await run({ ...child, turnId: "resume", inputEventId: "resume-input", history,
-        agent: { ...child.agent, model: "anthropic/claude-opus-4-1" }, execution: { isChild: true } });
+        agent: { ...child.agent, model: "anthropic/claude-opus-4-5" }, execution: { isChild: true } });
       expect(resumed.filter(e => e.type === "session.error")).toEqual([]);
       expect(control.requests.map(r => r.summary)).toEqual([false]);
-      const request = control.requests[0].context as Context;
+      const request = control.requests[0].context as TranscriptContext;
       expect(request.messages.filter(m => m.role === "toolResult")).toHaveLength(1);
       expect(JSON.stringify(request.messages).match(/verify result/g)).toHaveLength(1);
       expect(JSON.stringify(request.messages)).toContain("CONTROLLED SUMMARY");
@@ -304,7 +306,7 @@ describe("Pi 0.83.0 native/platform compaction contract", () => {
     const events = await run({ ...input(history), resume: { completedModelSteps: 1, blockBase: 1 } });
     expect(events.filter(e => e.type === "session.error")).toEqual([]);
     expect(control.requests.map(r => r.summary)).toEqual([false]);
-    const messages = (control.requests[0].context as Context).messages;
+    const messages = (control.requests[0].context as TranscriptContext).messages;
     expect(JSON.stringify(messages)).toContain("RECOVERED SUMMARY");
     expect(messages.filter(m => m.role === "toolResult")).toHaveLength(1);
     expect(JSON.stringify(messages)).not.toContain('"continue"');
@@ -392,7 +394,8 @@ describe("Pi compaction through an injected Turn journal", () => {
     const journal = new MemoryTurnJournal(async batch => { if (batch.some(isBoundary)) throw new Error("context storage unavailable"); });
     await runWith(records(seed(!overflow)), journal);
     expect(journal.committed.some(isBoundary)).toBe(false);
-    expect(control.requests.map(r => r.summary)).toEqual(overflow ? [false, true] : [true]);
+    // Overflow compaction splits the current Turn: two summary requests.
+    expect(control.requests.map(r => r.summary)).toEqual(overflow ? [false, true, true] : [true]);
     expect(journal.recorded.filter(e => e.type === "session.error")).toMatchObject([{ error: { message: "context storage unavailable" } }]);
   });
 

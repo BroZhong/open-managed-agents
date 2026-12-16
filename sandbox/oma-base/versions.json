@@ -1,5 +1,5 @@
 {
-  "imageVersion": "0.1.2",
+  "imageVersion": "0.2.0",
   "platform": "linux/amd64",
   "repository": "registry-vpc.cn-shanghai.aliyuncs.com/welltop/oma-sandbox",
   "baseImage": "registry-cn-shanghai-vpc.ack.aliyuncs.com/acs/code-interpreter@sha256:b53bc461e59fda3bff45bb3682d1b56f071e772989d3579cd1773165b4e761fb",
@@ -15,7 +15,7 @@
     "image": "registry-vpc.cn-shanghai.aliyuncs.com/welltop/node-base@sha256:95e4ecefbd22c078698f15a5d979d0d3af5cfbdc464301fc11eb2ed6203244ba"
   },
   "pi-coding-agent": {
-    "version": "0.83.0",
+    "version": "1.10.0",
     "lockfile": "pi-tools/package-lock.json",
     "hostPackage": "adapter/packages/pi-agent/package.json"
   },

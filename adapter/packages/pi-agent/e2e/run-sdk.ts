@@ -20,7 +20,7 @@
  *   pnpm e2e:pi --model codex "What is 2+2?"
  *     ^ picks the model/provider. Auth comes from ~/.pi/agent/auth.json, so use
  *       whichever provider you are logged into there (`pi login`). Default is
- *       claude-sonnet-4-5 (anthropic).
+ *       claude-haiku-4-5 (anthropic).
  *   RDS_MCP_APIKEY=... pnpm e2e:pi --tools --rds-mcp "List visible RDS tables"
  *     ^ projects the production RDS MCP config through the same per-Agent seam
  *       used by the Host. The token stays in the environment; config contains
@@ -63,9 +63,9 @@ async function main() {
   const useTools = argv.includes("--tools");
   const useRdsMcp = argv.includes("--rds-mcp");
 
-  // --model <id> selects the model/provider (default: claude-sonnet-4-5).
+  // --model <id> selects the model/provider (default: claude-haiku-4-5).
   const modelIdx = argv.indexOf("--model");
-  const model = modelIdx >= 0 ? argv[modelIdx + 1] : "claude-sonnet-4-5";
+  const model = modelIdx >= 0 ? argv[modelIdx + 1] : "claude-haiku-4-5";
 
   const positional = argv.filter(
     (a, i) =>

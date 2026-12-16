@@ -16,7 +16,6 @@ import { googleGenerativeAIApi } from "@earendil-works/pi-ai/api/google-generati
 import type { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import { resolveCustomModel } from "./custom-capabilities.js";
 import { safeCustomProviderStream } from "./custom-provider-errors.js";
-import { withScopedGlobalFetch } from "./scoped-global-fetch.js";
 
 import { type CustomProviderProtocol } from "./custom-provider-protocols.js";
 export {
@@ -62,19 +61,13 @@ export function createCustomProvider(
     "google-generative-ai": googleGenerativeAIApi,
   };
   const native = factories[definition.api]();
-  // Pi 0.83's Google adapter rejects options.fetch; scope the global instead.
-  const google = definition.api === "google-generative-ai";
   // Only inject Host transport policy. Pi owns serialization, auth headers,
   // tool calls, streaming and error interpretation for both probes and Turns.
   const api: ProviderStreams = {
     stream: (model, context, options) =>
-      safeCustomProviderStream(requestFetch, fetch => google
-        ? withScopedGlobalFetch(fetch, () => native.stream(model, context, { ...options, fetch: undefined }))
-        : native.stream(model, context, { ...options, fetch })),
+      safeCustomProviderStream(requestFetch, fetch => native.stream(model, context, { ...options, fetch })),
     streamSimple: (model, context, options) =>
-      safeCustomProviderStream(requestFetch, fetch => google
-        ? withScopedGlobalFetch(fetch, () => native.streamSimple(model, context, { ...options, fetch: undefined }))
-        : native.streamSimple(model, context, { ...options, fetch })),
+      safeCustomProviderStream(requestFetch, fetch => native.streamSimple(model, context, { ...options, fetch })),
   };
   const models = definition.models.map(model => resolveCustomModel(definition, model).model);
   return createProvider({
@@ -98,9 +91,8 @@ export async function registerCustomProvider(
   );
   // Runtime credentials are literal strings, never models.json shell commands
   // or environment references, and never written to the Host auth.json.
-  await runtime.setRuntimeApiKey(definition.id, definition.apiKey, {
-    allowNetwork: false,
-  });
+  // Setting one never refreshes the catalog over the network.
+  await runtime.setRuntimeApiKey(definition.id, definition.apiKey);
 }
 
 export async function testCustomProvider(

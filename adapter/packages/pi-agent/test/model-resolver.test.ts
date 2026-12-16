@@ -1,7 +1,7 @@
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { fileURLToPath } from "node:url";
 import { ModelRuntime } from "@earendil-works/pi-coding-agent";
-import { InMemoryCredentialStore, InMemoryModelsStore } from "@earendil-works/pi-ai";
+import { getSupportedThinkingLevels, InMemoryCredentialStore, InMemoryModelsStore } from "@earendil-works/pi-ai";
 import { DEFAULT_MODEL, highestThinkingLevel, resolveModel } from "../src/model-resolver.js";
 
 let runtime: ModelRuntime;
@@ -33,6 +33,15 @@ describe("configured Pi models", () => {
     expect(resolveModel(`${provider}/${id}`, runtime)).toEqual(model);
     expect(highestThinkingLevel(model)).toBe(thinking);
     expect(model.thinkingLevelMap?.[thinking as keyof typeof model.thinkingLevelMap]).toBe("max");
+  });
+
+  it("offers Gemini 4 Neon's four native thinking levels", () => {
+    // A models.json entry replaces Pi's catalog entry; without its own
+    // thinkingLevelMap it falls back to off..high, which Neon rejects or lacks.
+    const model = resolveModel("google/gemini-4-neon", runtime);
+    expect(model).toMatchObject({ provider: "google", api: "google-generative-ai", reasoning: true });
+    expect(getSupportedThinkingLevels(model)).toEqual(["low", "medium", "high", "xhigh"]);
+    expect(highestThinkingLevel(model)).toBe("xhigh");
   });
 
   it("preserves the local K3 endpoint and provider-specific compatibility", () => {

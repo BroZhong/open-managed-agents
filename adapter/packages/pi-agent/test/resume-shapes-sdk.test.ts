@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createAssistantMessageEventStream, type AssistantMessage, type Context } from "@earendil-works/pi-ai";
+import { createAssistantMessageEventStream, getCurrentSystemPrompt, type AssistantMessage, type TranscriptContext } from "@earendil-works/pi-ai";
 import { getModel } from "@earendil-works/pi-ai/compat";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import type { SessionEvent } from "@open-managed-agents/adapter-core";
@@ -11,7 +11,7 @@ import { restorePiSession } from "../src/pi-context.js";
  * The contexts of the model requests the resumed attempt makes. Each is
  * answered with "resumed", after `failures` requests fail with `error`.
  */
-const control = vi.hoisted(() => ({ contexts: [] as Array<Pick<Context, "messages">>, failures: 0, error: "503 overloaded", compaction: false }));
+const control = vi.hoisted(() => ({ contexts: [] as Array<Pick<TranscriptContext, "messages">>, failures: 0, error: "503 overloaded", compaction: false }));
 vi.mock("@earendil-works/pi-coding-agent", async (original) => {
   const sdk = await original<typeof import("@earendil-works/pi-coding-agent")>();
   class IsolatedLoader extends sdk.DefaultResourceLoader {
@@ -25,7 +25,7 @@ vi.mock("@earendil-works/pi-coding-agent", async (original) => {
         retry: { enabled: true, maxRetries: 1, baseDelayMs: 1 } });
       const result = await sdk.createAgentSession({ ...options, settingsManager });
       result.session.agent.streamFunction = (model, context) => {
-        const summary = context.systemPrompt?.startsWith("You are a context summarization assistant") ?? false;
+        const summary = getCurrentSystemPrompt(context.messages).startsWith("You are a context summarization assistant");
         if (!summary) control.contexts.push({ messages: JSON.parse(JSON.stringify(context.messages)) });
         if (!summary && control.failures > 0) {
           control.failures--;
@@ -53,7 +53,7 @@ vi.mock("@earendil-works/pi-coding-agent", async (original) => {
   };
 });
 
-const model = getModel("anthropic", "claude-sonnet-4-5")!;
+const model = getModel("anthropic", "claude-haiku-4-5")!;
 const usage = { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 2, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } };
 const assistant = (content: AssistantMessage["content"], stopReason: AssistantMessage["stopReason"], timestamp: number): AssistantMessage =>
   ({ role: "assistant", api: model.api, provider: model.provider, model: model.id, usage, content, stopReason, timestamp,
@@ -66,7 +66,7 @@ function committed(build: (manager: SessionManager) => void): SessionEvent[] {
   manager.appendMessage({ role: "user", content: [{ type: "text", text: "go" }], timestamp: 1 });
   build(manager);
   return manager.getEntries().map((entry, index) => ({ id: `pi_entry_${entry.id}`, timestamp: entry.timestamp, type: "agent.context_entry",
-    sdk: "pi@0.83.0", turnId: "turn", ...(index === 0 ? { inputEventId: "input" } : {}), entry })) as SessionEvent[];
+    sdk: "pi@1.10.0", turnId: "turn", ...(index === 0 ? { inputEventId: "input" } : {}), entry })) as SessionEvent[];
 }
 /** The result the Host writes for a call a lost Runner left without one. */
 const unknownResult = (toolUseId: string): SessionEvent => ({ id: `recovery_${toolUseId}`, timestamp: new Date(10).toISOString(),
@@ -117,9 +117,12 @@ describe("Pi continues a resumed Turn from each shape its committed history can 
     // One request, from the committed context with the input once; it ends
     // where the history does. Pi's providers leave out a failed or aborted
     // assistant message, so the request then ends at the message before it.
+    // Pi 1.10 declares the prompt and tools as transcript system messages,
+    // which providers fold into the leading system prompt.
     expect(control.contexts).toHaveLength(1);
     const { messages } = control.contexts[0];
-    const sent = messages.filter((message) => !(message.role === "assistant" && (message.stopReason === "error" || message.stopReason === "aborted")));
+    const sent = messages.filter((message) => message.role !== "system"
+      && !(message.role === "assistant" && (message.stopReason === "error" || message.stopReason === "aborted")));
     expect(sent.at(-1)?.role).toBe(lastRole);
     expect(JSON.stringify(messages).match(/"text":"go"/g)).toHaveLength(1);
     expect(output.filter((event) => event.type === "session.error")).toEqual([]);
@@ -152,13 +155,15 @@ describe("Pi recovers this attempt's own failed request after the lost attempt's
       .toMatchObject({ role: "assistant", content: [{ type: "text", text: "resumed" }] });
   });
 
-  it("B3 an overflow again: Pi compacts once, retries and the Turn is answered", async () => {
+  it("B3 the lost attempt's overflow: Pi compacts once before the request and the Turn is answered", async () => {
+    // Pi 1.10 checks the last assistant message before it starts a run, so the
+    // lost attempt's overflow is compacted before this attempt sends anything.
     control.compaction = true;
-    control.failures = 1;
     control.error = "prompt is too long: 210000 tokens > 200000 maximum";
     const history = lostFailedRequest(control.error);
     const output = await resume(history);
     expect(output.filter((event) => event.type === "session.error")).toEqual([]);
+    expect(control.contexts).toHaveLength(1);
     expect(output.filter((event) => event.type === "agent.compaction" && event.status === "completed")).toHaveLength(1);
     expect(restorePiSession([...history, ...output]).buildSessionContext().messages.at(-1))
       .toMatchObject({ role: "assistant", content: [{ type: "text", text: "resumed" }] });

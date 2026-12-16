@@ -50,6 +50,13 @@ async function outcome(tool: ToolDefinition, args: Record<string, unknown>, sign
   try { return { result: await execute(tool, args, signal, onUpdate) }; }
   catch (error) { return { error: (error as Error).message }; }
 }
+/** Wall time differs between two executions of the same command. */
+function withoutWallTime(value: Awaited<ReturnType<typeof outcome>>) {
+  const structured = value.result?.structuredContent as Record<string, unknown> | undefined;
+  if (!structured) return value;
+  const { wall_time_seconds: _, ...rest } = structured;
+  return { ...value, result: { ...value.result!, structuredContent: rest } };
+}
 function text(result: Result): string {
   return result.content.map((part) => part.type === "text" ? part.text : "").join("\n");
 }
@@ -68,15 +75,17 @@ describe("native bash through injected process and output storage", () => {
     const args = { command: "items=(zero 中文); printf '%s\\n' \"${items[1]}\"; exit 7" };
     const expected = await outcome(native("bash"), args);
     const actual = await outcome(sandbox("bash"), args);
-    expect(actual).toEqual(expected);
-    expect(actual.error).toContain("中文");
-    expect(actual.error).toContain("Command exited with code 7");
+    expect(withoutWallTime(actual)).toEqual(withoutWallTime(expected));
+    // Pi 1.10 returns a nonzero exit as an error result instead of throwing.
+    expect(actual.result?.isError).toBe(true);
+    expect(text(actual.result!)).toContain("中文");
+    expect(text(actual.result!)).toContain("Command exited with code 7");
     // stdout and stderr are independent pipes: compare each deterministically
     // instead of assuming their cross-stream callback order is stable.
     const diagnostic = { command: "printf diagnostic >&2; exit 9" };
     const diagnosticResult = await outcome(sandbox("bash"), diagnostic);
-    expect(diagnosticResult).toEqual(await outcome(native("bash"), diagnostic));
-    expect(diagnosticResult.error).toBe("diagnostic\n\nCommand exited with code 9");
+    expect(withoutWallTime(diagnosticResult)).toEqual(withoutWallTime(await outcome(native("bash"), diagnostic)));
+    expect(text(diagnosticResult.result!)).toBe("diagnostic\n\nCommand exited with code 9");
     const pipe = { command: "set -o pipefail; false | true" };
     expect(await outcome(sandbox("bash"), pipe)).toEqual(await outcome(native("bash"), pipe));
   });

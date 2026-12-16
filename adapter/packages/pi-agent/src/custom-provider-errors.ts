@@ -1,4 +1,6 @@
-import { EventStream, type AssistantMessage, type AssistantMessageEvent, type AssistantMessageEventStream } from "@earendil-works/pi-ai";
+import type { AssistantMessage, AssistantMessageEvent } from "@earendil-works/pi-ai";
+// The package root re-exports this class as a type only.
+import { AssistantMessageEventStream } from "@earendil-works/pi-ai/utils/event-stream";
 
 const thinkingRejection = "The provider rejected a thinking control parameter. Review this model’s advanced thinking settings before retrying. No thinking settings were changed.";
 function isThinkingRejection(bodyText: string): boolean {
@@ -89,13 +91,9 @@ async function responseFailure(response: Response): Promise<string> {
   return customProviderFailureMessage(response.status, Buffer.concat(chunks).toString("utf8"));
 }
 
-class CustomProviderErrorStream extends EventStream<AssistantMessageEvent, AssistantMessage> {
+class CustomProviderErrorStream extends AssistantMessageEventStream {
   constructor(private readonly source: AssistantMessageEventStream, private readonly diagnostic: (message: AssistantMessage) => string) {
-    super(event => event.type === "done" || event.type === "error", event => {
-      if (event.type === "done") return event.message;
-      if (event.type === "error") return event.error;
-      throw new Error("Expected a terminal event");
-    });
+    super();
   }
   private sanitize(message: AssistantMessage): AssistantMessage {
     return message.stopReason === "error" || message.stopReason === "aborted"

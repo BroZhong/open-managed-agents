@@ -39,7 +39,7 @@ async function run(isChild: boolean, ambient = false) {
   }
   const { executor, dispose } = await createLocalToolExecutor();
   const host = { maxModelSteps: 30, delegate: vi.fn(async () => ({})), getResult: vi.fn(async () => ({})), steer: vi.fn(async () => ({})) };
-  const input: InputWithoutJournal = { sessionId: "registry", turnId: "turn", history: [], message: { role: "user", content: [{ type: "text", text: "task" }] }, agent: { model: "claude-sonnet-4-5", system: "Registry boundary test instructions." }, toolExecutor: executor, ...(isChild ? { execution: { isChild: true } } : { subagents: host }) };
+  const input: InputWithoutJournal = { sessionId: "registry", turnId: "turn", history: [], message: { role: "user", content: [{ type: "text", text: "task" }] }, agent: { model: "claude-haiku-4-5", system: "Registry boundary test instructions." }, toolExecutor: executor, ...(isChild ? { execution: { isChild: true } } : { subagents: host }) };
   let events: SessionEvent[];
   try { events = await runWithJournal(new PiAgentAdapter(), input); }
   finally { await dispose(); }

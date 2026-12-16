@@ -1,6 +1,6 @@
 # Pi SDK integration
 
-Pi 0.83.0 is installed unmodified in Adapter and Server. The former Pi patch has
+Pi 1.10.0 is installed unmodified in Adapter and Server. The former Pi patch has
 been removed; neither workspace declares a Pi `patchedDependencies` entry.
 
 - Public `customTools` dispatch the seven native tools into the Sandbox, where

@@ -1,6 +1,6 @@
 # Pi tools through the public SDK
 
-The seven managed tools use Pi 0.83.0's public `customTools` interface. Host
+The seven managed tools use Pi 1.10.0's public `customTools` interface. Host
 reuses their schema and prompt metadata; actual native execution occurs in a
 short-lived Node process inside the ToolExecutor's Sandbox. No native tool
 execute or filesystem-aware TUI preview runs on Host. There is no Pi SDK patch.
@@ -21,7 +21,7 @@ Runtime version mismatch and missing installation fail closed. Build/verify the
 new Sandbox image and rebuild existing bindings before shipping the Host change;
 old images do not silently fall back to Host execution. For LocalToolExecutor
 experiments, set `OMA_PI_TOOL_MODULE` in its child environment to an installed Pi
-0.83.0 `dist/index.js` (the test suite does this explicitly).
+1.10.0 `dist/index.js` (the test suite does this explicitly).
 
 Tests compare native tool results across in-process and executor-process paths,
 and separately forbid Host I/O during every registered tool and renderer.

@@ -18,7 +18,8 @@ export function restorePiSession(history: SessionEvent[], cwd?: string, id?: str
       return;
     }
     if (entry.parentId !== (entries.at(-1)?.id ?? null)) throw new Error(`Broken Pi entry chain: ${entry.id}`);
-    if (entry.type === "compaction" && !byId.has(entry.firstKeptEntryId)) throw new Error("Missing Pi compaction boundary");
+    // A retain-none compaction points at its own ID.
+    if (entry.type === "compaction" && entry.firstKeptEntryId !== entry.id && !byId.has(entry.firstKeptEntryId)) throw new Error("Missing Pi compaction boundary");
     entries.push(entry);
     byId.set(entry.id, entry);
   };
@@ -59,7 +60,7 @@ export function restorePiSession(history: SessionEvent[], cwd?: string, id?: str
   for (const event of history) {
     if (event.type === "agent.context_entry") {
       flushLegacy();
-      if (event.sdk !== "pi@0.83.0") throw new Error("Unsupported Pi context record version");
+      if (event.sdk !== "pi@0.83.0" && event.sdk !== "pi@1.10.0") throw new Error("Unsupported Pi context record version");
       append(event.entry as SessionEntry);
     } else {
       const data = event as SessionEvent & { turnId?: string; toolUseId?: string; instructionId?: string };

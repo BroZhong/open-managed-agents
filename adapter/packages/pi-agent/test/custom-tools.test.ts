@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
-import { validateToolArguments } from "@earendil-works/pi-ai";
+import { validateToolArguments, type JsonObject } from "@earendil-works/pi-ai";
 import { ExecAbortedBeforeStartError } from "@open-managed-agents/adapter-core";
 import { buildCustomTools } from "../src/custom-tools.js";
 import { ProtocolExecutor, invoke, result } from "./sandbox-protocol-fixture.js";
@@ -77,7 +77,7 @@ describe('host-side three-hour tool deadline', () => {
   it('advertises the default timeout in a schema that still validates', () => {
     const bash = buildCustomTools(new ProtocolExecutor()).find(tool => tool.name === 'bash')!;
     expect((bash.parameters as any).properties.timeout.description).toContain('default 2400');
-    const call = (args: object) => ({ type: 'toolCall' as const, id: 'call', name: 'bash', arguments: args });
+    const call = (args: JsonObject) => ({ type: 'toolCall' as const, id: 'call', name: 'bash', arguments: args });
     expect(validateToolArguments(bash as never, call({ command: 'ls' }))).toEqual({ command: 'ls' });
     expect(validateToolArguments(bash as never, call({ command: 'ls', timeout: 60 }))).toEqual({ command: 'ls', timeout: 60 });
     expect(() => validateToolArguments(bash as never, call({ command: 'ls', timeout: 'soon' }))).toThrow();

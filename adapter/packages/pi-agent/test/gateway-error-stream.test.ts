@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { createAssistantMessageEventStream, type AssistantMessage } from "@earendil-works/pi-ai";
+import { createAssistantMessageEventStream, normalizeContext, type AssistantMessage } from "@earendil-works/pi-ai";
 import { getModel, isContextOverflow } from "@earendil-works/pi-ai/compat";
 import { withGatewayErrors } from "../src/gateway-error-stream.js";
 
-const model = getModel("anthropic", "claude-sonnet-4-5")!;
+const model = getModel("anthropic", "claude-haiku-4-5")!;
 function message(errorMessage?: string, stopReason: AssistantMessage["stopReason"] = "error"): AssistantMessage {
   return {
     role: "assistant", api: model.api, provider: model.provider, model: model.id,
@@ -19,8 +19,8 @@ describe("gateway error stream", () => {
     ["stream_read_error", "Network error: stream_read_error"],
     ["upstream_error: Upstream service temporarily unavailable", "Service unavailable: upstream_error: Upstream service temporarily unavailable"],
     ["429 AccountQuotaExceeded stream_read_error", "Quota exceeded: 429 AccountQuotaExceeded stream_read_error"],
-    ["413 Failed to buffer the request body: length limit exceeded", "Request too large (request_too_large): 413 Failed to buffer the request body: length limit exceeded"],
-    ["413 Request Entity Too Large", "Request too large (request_too_large): 413 Request Entity Too Large"],
+    ["413 Failed to buffer the request body: length limit exceeded", "413 Failed to buffer the request body: length limit exceeded"],
+    ["413 Request Entity Too Large", "413 Request Entity Too Large"],
     ['413 {"error":{"type":"request_too_large","message":"Request exceeds the maximum size"}}', '413 {"error":{"type":"request_too_large","message":"Request exceeds the maximum size"}}'],
     ["413 Unsupported upload format", "413 Unsupported upload format"],
     ["401 Invalid API key", "401 Invalid API key"],
@@ -31,7 +31,7 @@ describe("gateway error stream", () => {
     const start = { type: "start" as const, partial: original };
     source.push(start);
     source.push({ type: "error", reason: "error", error: original });
-    const context = { messages: [] };
+    const context = normalizeContext({ messages: [] });
     const options = { signal: new AbortController().signal, apiKey: "test-only" };
     const stream = await withGatewayErrors(async (receivedModel, receivedContext, receivedOptions) => {
       expect(receivedModel).toBe(model);
@@ -50,12 +50,13 @@ describe("gateway error stream", () => {
   it.each([
     ["413 Failed to buffer the request body: length limit exceeded", true],
     ["413 Payload Too Large", true],
-    ["413 Unsupported upload format", false],
+    ["413 Unsupported upload format", true],
   ])("lets Pi treat request-body limits as context overflow: %s", async (raw, overflow) => {
+    // Pi 1.10 treats every HTTP 413 as a request-size overflow natively.
     const source = createAssistantMessageEventStream();
     source.push({ type: "error", reason: "error", error: message(raw) });
-    const stream = await withGatewayErrors(() => source)(model, { messages: [] });
-    expect(isContextOverflow(message(raw), model.contextWindow)).toBe(false);
+    const stream = await withGatewayErrors(() => source)(model, normalizeContext({ messages: [] }));
+    expect(isContextOverflow(message(raw), model.contextWindow)).toBe(overflow);
     expect(isContextOverflow(await stream.result(), model.contextWindow)).toBe(overflow);
   });
 
@@ -66,7 +67,7 @@ describe("gateway error stream", () => {
       ? { type: "done" as const, reason: stopReason, message: original }
       : { type: "error" as const, reason: stopReason, error: original };
     source.push(terminal);
-    const stream = await withGatewayErrors(() => source)(model, { messages: [] });
+    const stream = await withGatewayErrors(() => source)(model, normalizeContext({ messages: [] }));
     const events = [];
     for await (const event of stream) events.push(event);
     expect(events).toEqual([terminal]);
@@ -75,10 +76,10 @@ describe("gateway error stream", () => {
 
   it("propagates provider and iterator exceptions without a background pump", async () => {
     const error = new Error("provider failure");
-    await expect(withGatewayErrors(() => { throw error; })(model, { messages: [] })).rejects.toBe(error);
+    await expect(withGatewayErrors(() => { throw error; })(model, normalizeContext({ messages: [] }))).rejects.toBe(error);
     const source = createAssistantMessageEventStream();
     source[Symbol.asyncIterator] = async function* () { throw error; };
-    const stream = await withGatewayErrors(() => source)(model, { messages: [] });
+    const stream = await withGatewayErrors(() => source)(model, normalizeContext({ messages: [] }));
     await expect(stream[Symbol.asyncIterator]().next()).rejects.toBe(error);
   });
 });

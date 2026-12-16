@@ -62,18 +62,18 @@ describe("Pi thinking options for display", () => {
     expect(options).toMatchObject({ source: "manual", reference: { provider: "anthropic", modelId: "claude-opus-4-7" } });
   });
   it("automatically uses unambiguous protocol matches, preserves explicit upstream rejection and only recommends aliases", () => {
-    const definition = { id: "Ring-2.6-1T", name: "Ring", input: ["text"] as ("text" | "image")[], contextWindow: 32768, maxTokens: 4096 };
+    const definition = { id: "Ling-3.2-flash", name: "Ling", input: ["text"] as ("text" | "image")[], contextWindow: 32768, maxTokens: 4096 };
     const exact = customModelThinkingOptions("openai-completions", definition);
-    expect(exact.choices.map(choice => choice.value)).toEqual(["high", "xhigh"]);
-    expect(exact).toMatchObject({ source: "catalog", reference: { provider: "ant-ling", modelId: "Ring-2.6-1T" } });
+    expect(exact.choices.map(choice => choice.value)).toEqual(["off", "high"]);
+    expect(exact).toMatchObject({ source: "catalog", reference: { provider: "ant-ling", modelId: "Ling-3.2-flash" } });
     const rejected = customModelThinkingOptions("openai-completions", { ...definition, reasoning: false, reasoningSource: "upstream" });
     expect(rejected.choices.map(choice => choice.value)).toEqual(["off"]);
     expect(rejected.source).toBe("upstream");
-    const alias = customModelThinkingOptions("openai-completions", { ...definition, id: "route/Ring-2.6-1T" });
+    const alias = customModelThinkingOptions("openai-completions", { ...definition, id: "route/Ling-3.2-flash" });
     expect(alias.defaultLevel).toBe("high");
     expect(alias.reference).toBeUndefined();
-    expect(alias.recommendations).toContainEqual({ provider: "ant-ling", modelId: "Ring-2.6-1T", name: expect.any(String), reason: "Model ID matches after removing a route prefix or normalizing punctuation." });
-    const unsupported = customModelThinkingOptions("openai-responses", { ...definition, id: "gpt-4.1", reasoning: true });
+    expect(alias.recommendations).toContainEqual({ provider: "ant-ling", modelId: "Ling-3.2-flash", name: expect.any(String), reason: "Model ID matches after removing a route prefix or normalizing punctuation." });
+    const unsupported = customModelThinkingOptions("openai-responses", { ...definition, id: "gpt-4o-2024-08-06", reasoning: true });
     expect(unsupported.choices.map(choice => choice.value)).toEqual(["off"]);
     expect(unsupported.source).toBe("catalog");
   });
@@ -105,13 +105,13 @@ describe("Pi thinking options for display", () => {
 });
 
 describe("raw supported thinking levels for Host capability checks", () => {
-  const definition = (model: CustomModelDefinition) => ({ id: "custom-test", name: "Private", api: "openai-completions" as const, baseUrl: "https://private.example.com/v1", models: [model] });
+  const definition = (model: CustomModelDefinition) => ({ id: "custom-test", name: "Private", api: "openai-responses" as const, baseUrl: "https://private.example.com/v1", models: [model] });
   it("keeps the model's full level list where display choices collapse provider efforts", async () => {
     // Display folds the provider's distinct efforts into one offered value; a
     // role pinned to one of the folded levels must still pass a capability check.
-    const model = { id: "private-glm", name: "GLM", capabilityReference: { provider: "fireworks", modelId: "accounts/fireworks/models/glm-5p2" }, input: ["text"] as ("text" | "image")[], contextWindow: 32768, maxTokens: 4096 };
-    expect((await customThinkingOptions("custom-test/private-glm", definition(model))).choices.map(choice => choice.value)).toEqual(["off", "high", "max"]);
-    expect(customThinkingLevels("custom-test/private-glm", definition(model))).toEqual(["off", "low", "medium", "high", "max"]);
+    const model = { id: "private-gpt", name: "GPT", capabilityReference: { provider: "github-copilot", modelId: "gpt-5.6-sol" }, input: ["text"] as ("text" | "image")[], contextWindow: 32768, maxTokens: 4096 };
+    expect((await customThinkingOptions("custom-test/private-gpt", definition(model))).choices.map(choice => choice.value)).toEqual(["low", "medium", "high", "xhigh", "max"]);
+    expect(customThinkingLevels("custom-test/private-gpt", definition(model))).toEqual(["minimal", "low", "medium", "high", "xhigh", "max"]);
   });
   it("answers from the tenant's definition alone, without network or credentials", () => {
     const request = vi.fn(() => { throw new Error("Unexpected network request"); });
