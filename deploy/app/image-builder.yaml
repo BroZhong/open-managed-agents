@@ -32,8 +32,8 @@ data:
   ENVIRONMENT_IMAGE_REPOSITORY: registry-vpc.cn-shanghai.aliyuncs.com/welltop/oma-environments
   # The Base Images by digest (sandbox/oma-base/image.lock.json and
   # sandbox/oma-media/image.lock.json). A new digest is released here first.
-  BASE_IMAGE_OMA_BASE: registry-vpc.cn-shanghai.aliyuncs.com/welltop/oma-sandbox@sha256:618d3a4f3114b8777998c9d75407f20a531396924c827cd4f3de9595e4418390
-  BASE_IMAGE_OMA_MEDIA: registry-vpc.cn-shanghai.aliyuncs.com/welltop/oma-sandbox@sha256:9a57f901b5df1aa280390b0256aac93c8e724aacb1f9f2831e9ccd441d90ac00
+  BASE_IMAGE_OMA_BASE: registry-vpc.cn-shanghai.aliyuncs.com/welltop/oma-sandbox@sha256:4ff2ca0511a19f6e0937651f71df95a2fabc94f1c0de4d8d515a428eb4dd11ca
+  BASE_IMAGE_OMA_MEDIA: registry-vpc.cn-shanghai.aliyuncs.com/welltop/oma-sandbox@sha256:d62d47692b183eba5c759717f90d66c57067b60520b8d096824dab7037edab04
   # quay.io/buildah/stable:v1.43.5 (#299), mirrored by
   # deploy/scripts/build-base-images.sh --push buildah with its digest kept.
   BUILDAH_IMAGE: registry-vpc.cn-shanghai.aliyuncs.com/welltop/buildah@sha256:4cb71c73553ba30c0891a004636a43ee3e0aa0a04ef6cba760404b2c87949d5c

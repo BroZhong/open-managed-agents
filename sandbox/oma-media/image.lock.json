@@ -1,10 +1,10 @@
 {
-  "tag": "registry-vpc.cn-shanghai.aliyuncs.com/welltop/oma-sandbox:oma-media-0.1.2",
-  "ref": "registry-vpc.cn-shanghai.aliyuncs.com/welltop/oma-sandbox@sha256:9a57f901b5df1aa280390b0256aac93c8e724aacb1f9f2831e9ccd441d90ac00",
+  "tag": "registry-vpc.cn-shanghai.aliyuncs.com/welltop/oma-sandbox:oma-media-0.2.0",
+  "ref": "registry-vpc.cn-shanghai.aliyuncs.com/welltop/oma-sandbox@sha256:d62d47692b183eba5c759717f90d66c57067b60520b8d096824dab7037edab04",
   "mediaType": "application/vnd.docker.distribution.manifest.v2+json",
-  "compressedBytes": 982716715,
-  "unpackedSize": "4.21GB",
+  "compressedBytes": 986619218,
+  "unpackedSize": "4.22GB",
   "layers": 42,
-  "revision": "ca5fe3ecaba9ca65f4fb108e1cd86a5ee541d111",
-  "verifiedAt": "2026-10-26"
+  "revision": "0a80a03b6251e913890d32092aa98465ec07cb7d",
+  "verifiedAt": "2026-12-17"
 }
