@@ -96,12 +96,22 @@ async function session(name, agentId) {
 
 const models = process.argv.slice(2).length ? process.argv.slice(2)
   : ['google/gemini-4-neon', 'deepseek/deepseek-flash', 'openai-codex/gpt-5.6-sol', 'bigmodel/glm-5.3', 'kimi-coding-plan/k3'];
+// Phases 4 and 5 need a working text model besides Neon.
+const helper = process.env.VERIFY_HELPER_MODEL || 'openai-codex/gpt-5.6-sol';
 const task = n => `Use bash to compute ${n}*23 and write only the number to answer.txt, then use the read tool on answer.txt and reply with its content only.`;
 try {
-  // 1. Thinking options come from the Runner's Pi 1.10 catalog.
+  // 1. Thinking options come from the Runner's Pi 1.10 catalog. The API asks a
+  //    Runner, which KEDA may still be starting from zero: retry for 3 minutes.
+  const options = async model => {
+    const end = Date.now() + 180000;
+    for (;;) {
+      try { return await api(`/v1/model-thinking-options?model=${encodeURIComponent(model)}`); }
+      catch (error) { if (!/HTTP 503/.test(error.message) || Date.now() > end) throw error; await delay(5000); }
+    }
+  };
   for (const model of models) {
     try {
-      const o = await api(`/v1/model-thinking-options?model=${encodeURIComponent(model)}`);
+      const o = await options(model);
       check(`thinking options ${model}`, o.choices?.length > 0, { choices: o.choices.map(c => c.value), defaultLevel: o.defaultLevel });
       if (model === 'google/gemini-4-neon') check('Neon offers exactly low/medium/high/xhigh, default xhigh',
         JSON.stringify(o.choices.map(c => c.value)) === '["low","medium","high","xhigh"]' && o.defaultLevel === 'xhigh', o);
@@ -123,7 +133,7 @@ try {
   const neonSession = await session('neon-levels', neon);
   for (const [i, level] of ['low', 'medium', 'high', 'xhigh'].entries()) {
     try {
-      await api(`/v1/sessions/${neonSession}`, { thinking: level }, 'PATCH');
+      await api(`/v1/sessions/${neonSession}`, { thinking: level });
       const es = await turn(neonSession, `What is ${31 + i}*7? Reply with the number only.`);
       const s = summary(es);
       check(`Neon thinking ${level}`, s.errors.length === 0 && s.thinking === level && s.requestLevels.join() === level && s.answer.includes(String((31 + i) * 7)), s);
@@ -131,7 +141,7 @@ try {
   }
   // The four Turns replay as one conversation: the fifth answer needs the earlier ones.
   try {
-    await api(`/v1/sessions/${neonSession}`, { thinking: null }, 'PATCH');
+    await api(`/v1/sessions/${neonSession}`, { thinking: null });
     const es = await turn(neonSession, 'Add up the four numbers you answered in this conversation so far. Reply with the sum only.');
     const s = summary(es);
     const sum = [31, 32, 33, 34].reduce((a, n) => a + n * 7, 0);
@@ -141,7 +151,7 @@ try {
   // 4. A history written by Pi 0.83 continues on Pi 1.10: rewrite this Session's
   //    native records to the old discriminator, then continue it.
   try {
-    const sid = await session('legacy-history', await agent('legacy', 'deepseek/deepseek-flash'));
+    const sid = await session('legacy-history', await agent('legacy', helper));
     await turn(sid, task(41));
     const rewritten = await pool.query(`UPDATE events SET data = jsonb_set(data, '{sdk}', '"pi@0.83.0"') WHERE session_id = $1 AND type IN ('agent.context_entry', 'agent.context_start') AND data->>'sdk' = 'pi@1.10.0'`, [sid]);
     const es = await turn(sid, 'Add 9 to the number in answer.txt using bash, overwrite answer.txt with the result, and reply with the new number only.');
@@ -151,7 +161,7 @@ try {
 
   // 5. A named subagent runs with its own thinking level.
   try {
-    const parent = await agent('parent', 'deepseek/deepseek-flash', {
+    const parent = await agent('parent', helper, {
       system: 'When asked, delegate with the Agent tool exactly as instructed and report the child result verbatim.',
       subagents: [{ name: 'echoer', description: 'Replies with a fixed word.', model: 'google/gemini-4-neon', thinking: 'medium', system: 'Reply with the single word PONG and nothing else.' }],
     });
