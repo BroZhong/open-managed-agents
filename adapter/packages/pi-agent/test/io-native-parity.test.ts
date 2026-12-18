@@ -51,11 +51,14 @@ async function outcome(tool: ToolDefinition, args: Record<string, unknown>, sign
   catch (error) { return { error: (error as Error).message }; }
 }
 /** Wall time differs between two executions of the same command. */
-function withoutWallTime(value: Awaited<ReturnType<typeof outcome>>) {
-  const structured = value.result?.structuredContent as Record<string, unknown> | undefined;
-  if (!structured) return value;
+function stripWallTime(result: Result) {
+  const structured = result.structuredContent as Record<string, unknown> | undefined;
+  if (!structured) return result;
   const { wall_time_seconds: _, ...rest } = structured;
-  return { ...value, result: { ...value.result!, structuredContent: rest } };
+  return { ...result, structuredContent: rest };
+}
+function withoutWallTime(value: Awaited<ReturnType<typeof outcome>>) {
+  return value.result ? { ...value, result: stripWallTime(value.result) } : value;
 }
 function text(result: Result): string {
   return result.content.map((part) => part.type === "text" ? part.text : "").join("\n");
@@ -87,7 +90,7 @@ describe("native bash through injected process and output storage", () => {
     expect(withoutWallTime(diagnosticResult)).toEqual(withoutWallTime(await outcome(native("bash"), diagnostic)));
     expect(text(diagnosticResult.result!)).toBe("diagnostic\n\nCommand exited with code 9");
     const pipe = { command: "set -o pipefail; false | true" };
-    expect(await outcome(sandbox("bash"), pipe)).toEqual(await outcome(native("bash"), pipe));
+    expect(withoutWallTime(await outcome(sandbox("bash"), pipe))).toEqual(withoutWallTime(await outcome(native("bash"), pipe)));
   });
 
   it.each([0, -1, NaN, Infinity, 2_147_484])("rejects invalid timeout %s exactly as native before execution", async (timeout) => {
@@ -122,7 +125,7 @@ describe("native bash through injected process and output storage", () => {
     const execSpy = vi.spyOn(executor, "exec");
     const args = { command: "printf '%s' \"$OMA_PI_IO_PARITY_ENV\"" };
     const expected = await execute(native("bash"), args);
-    expect(await execute(sandbox("bash"), args)).toEqual(expected);
+    expect(stripWallTime(await execute(sandbox("bash"), args))).toEqual(stripWallTime(expected));
     expect(text(expected)).toBe("中文-environment");
     expect(execSpy.mock.calls.at(-1)?.[1]?.env).toBeUndefined();
   });
@@ -143,7 +146,8 @@ describe("native bash through injected process and output storage", () => {
     expect(forbid).not.toHaveBeenCalled();
     expect(path).not.toBe(nativePath);
     expect(await readFile(path, "utf8")).toBe(full);
-    const normalize = (result: Result, outputPath: string) => JSON.parse(JSON.stringify(result).replaceAll(outputPath, "<output>"));
+    const normalize = (result: Result, outputPath: string) =>
+      stripWallTime(JSON.parse(JSON.stringify(result).replaceAll(outputPath, "<output>")));
     expect(normalize(actual, path)).toEqual(normalize(expected, nativePath));
     const page = await execute(sandbox("read"), { path, offset: 1, limit: 1 });
     expect(text(page)).toContain("0000:" + "0".repeat(50));
