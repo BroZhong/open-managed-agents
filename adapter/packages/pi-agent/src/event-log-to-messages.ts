@@ -1,6 +1,7 @@
 import type {
   AssistantMessage,
   ImageContent,
+  JsonObject,
   Message,
   TextContent,
   ToolCall,
@@ -217,7 +218,7 @@ interface EventRecord {
   toolUseId?: string;
   serverName?: string;
   name?: string;
-  input?: Record<string, unknown>;
+  input?: JsonObject;
   inputIncomplete?: boolean;
   isError?: boolean;
   provider?: string;

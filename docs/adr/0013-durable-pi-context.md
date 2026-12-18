@@ -111,3 +111,18 @@ Deterministic legacy entry identities allow a real new compaction to retain an
 old message. Mixed histories can continue, but native fidelity is claimed only
 for new native records. Corrupt native chains fail visibly instead of silently
 reloading an uncompacted prefix.
+
+## Pi 1.10 record version (2026-12)
+
+New records carry `pi@1.10.0`. Replay still accepts `pi@0.83.0` records, so an
+existing Session continues across the upgrade without migration: Pi 1.10 keeps
+session format version 3, and the entry shapes a 0.83 chain contains are a
+subset of the 1.10 union. Pi 1.10 adds entries the journal now also records
+verbatim: leading and mid-conversation `system` messages that carry the prompt
+sections and tool loadout, `context_edit` (Pi's persistent omission of a failed
+recovery attempt), `usage`, and a compaction `systemMessage` checkpoint. A
+retain-none compaction names its own ID as `firstKeptEntryId`.
+
+A `system` entry has no display blocks and is not conversation progress for
+resume planning. A chain written by 1.10 cannot be replayed by a 0.83 Runner,
+so a rollback to 0.83 must not overlap Sessions that already ran on 1.10.

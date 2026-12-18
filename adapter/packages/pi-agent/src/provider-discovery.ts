@@ -12,7 +12,6 @@ import {
   type CustomProviderDefinition,
   type CustomModelDefinition,
 } from "./custom-provider.js";
-import { withScopedGlobalFetch } from "./scoped-global-fetch.js";
 
 export class ModelDiscoveryError extends Error {}
 const invalidResponse = () =>
@@ -152,16 +151,14 @@ async function* vendorPages(
     // Same URL contract as Pi's Gemini adapter: the Base URL carries the version.
     const client = new GoogleGenAI({
       apiKey,
-      httpOptions: { baseUrl: definition.baseUrl, apiVersion: "", timeout: 20_000 },
+      httpOptions: { baseUrl: definition.baseUrl, apiVersion: "", timeout: 20_000,
+        fetch: boundedFetch(requestFetch, geminiListPage) as never },
     });
-    const fetch = boundedFetch(requestFetch, geminiListPage);
-    const pager = await withScopedGlobalFetch(fetch, () =>
-      client.models.list({ config: { pageSize: 100, abortSignal: signal } }),
-    );
+    const pager = await client.models.list({ config: { pageSize: 100, abortSignal: signal } });
     while (true) {
       yield geminiModels(pager.page);
       if (!pager.hasNextPage()) return;
-      await withScopedGlobalFetch(fetch, () => pager.nextPage());
+      await pager.nextPage();
     }
   }
   const config = {

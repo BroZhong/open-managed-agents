@@ -34,7 +34,7 @@ COPY pip.conf /etc/pip.conf
 # npm's builtin config: read whatever the prefix or HOME (the Host injects
 # NPM_CONFIG_PREFIX, which moves the global npmrc into /home/user).
 COPY npmrc /usr/lib/node_modules/npm/npmrc
-# Pi 0.83 requires Node >=22.19; the ACS base ships Node 20.
+# Pi 1.10 requires Node >=22.19; the ACS base ships Node 20.
 COPY --from=node /usr/local/bin/node /usr/local/bin/node
 COPY pi-tools/package.json pi-tools/package-lock.json pi-tools/smoke.mjs /opt/oma-pi-tools/
 RUN cd /opt/oma-pi-tools && \

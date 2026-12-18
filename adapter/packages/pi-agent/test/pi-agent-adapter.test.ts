@@ -29,7 +29,7 @@ function makeInput(prompt: string): InputWithoutJournal {
     sessionId: "test-session",
     turnId: "test-turn",
     message: { role: "user", content: [{ type: "text", text: prompt }] },
-    agent: { model: "claude-sonnet-4-5", system: "You are helpful." },
+    agent: { model: "claude-haiku-4-5", system: "You are helpful." },
     history: [],
   };
 }
@@ -89,7 +89,7 @@ function scriptedFactory(script: AgentSessionEvent[]) {
 
 const assistantStart: AgentSessionEvent = {
   type: "message_start",
-  message: { role: "assistant", model: "claude-sonnet-4-5" } as never,
+  message: { role: "assistant", model: "claude-haiku-4-5" } as never,
 } as AgentSessionEvent;
 
 function assistantEnd(
@@ -1293,7 +1293,7 @@ describe("PiAgentAdapter (SDK)", () => {
           role: "assistant",
           provider: "anthropic",
           api: "anthropic-messages",
-          model: "claude-sonnet-4-5",
+          model: "claude-haiku-4-5",
         },
       } as never as AgentSessionEvent;
       const adapter = new PiAgentAdapter({
@@ -1314,7 +1314,7 @@ describe("PiAgentAdapter (SDK)", () => {
       };
       expect(msg.provider).toBe("anthropic");
       expect(msg.api).toBe("anthropic-messages");
-      expect(msg.model).toBe("claude-sonnet-4-5");
+      expect(msg.model).toBe("claude-haiku-4-5");
     });
 
     it("round-trips a tool-call turn through the event log into structured history", async () => {

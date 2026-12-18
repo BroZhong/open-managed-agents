@@ -233,19 +233,19 @@ describe("eventLogToAgentMessages", () => {
       agentMessage("hi", {
         provider: "anthropic",
         api: "anthropic-messages",
-        model: "claude-sonnet-4-5",
+        model: "claude-haiku-4-5",
       }),
     ]);
     const m = messages[0] as AssistantMessage;
     expect(m.provider).toBe("anthropic");
     expect(m.api).toBe("anthropic-messages");
-    expect(m.model).toBe("claude-sonnet-4-5");
+    expect(m.model).toBe("claude-haiku-4-5");
   });
 
   it("rebuilds a full multi-turn conversation with a tool call", () => {
     const messages = eventLogToAgentMessages([
       userMessage("how many files?"),
-      agentMessage("Let me check.", { provider: "anthropic", model: "claude-sonnet-4-5" }),
+      agentMessage("Let me check.", { provider: "anthropic", model: "claude-haiku-4-5" }),
       toolUse("tc_1", "exec", { command: "ls" }),
       toolResult("tc_1", "a.ts\nb.ts"),
       agentMessage("There are 2 files."),

@@ -518,7 +518,7 @@ export class PiAgentAdapter implements Adapter {
       // It also names what this attempt runs with: the Turn's later attempts run with the same.
       const { provider, id } = args.model as Model<Api>;
       const claimInput = () => args.emitContext({ id: generateEventId(), timestamp: generateTimestamp(), type: "agent.context_start",
-        sdk: "pi@0.83.0", turnId: args.input.turnId, inputEventId: args.input.inputEventId,
+        sdk: "pi@1.10.0", turnId: args.input.turnId, inputEventId: args.input.inputEventId,
         model: `${provider}/${id}`, thinking: args.thinkingLevel });
       const journal = new PiContextJournal({ manager: sessionManager, input: args.input,
         emit: args.emitContext, compactionInfo: args.compactionInfo });
@@ -561,6 +561,8 @@ export class PiAgentAdapter implements Adapter {
         modelRuntime: args.modelRuntime,
         sessionManager,
         resourceLoader,
+        // Pi 1.10 registers a Windows-only PowerShell tool beside bash.
+        excludeTools: ["powershell"],
         ...(customTools
           ? { customTools, noTools: "builtin" as const }
           : {}),

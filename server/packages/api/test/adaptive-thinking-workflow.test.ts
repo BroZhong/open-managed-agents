@@ -18,7 +18,9 @@ it("carries all five saved Adaptive efforts through Session overrides into nativ
   const modelId = "global.anthropic.claude-opus-5-5";
   const requests: { model: string; thinking: { type: string; budget_tokens?: number }; output_config: { effort: string } }[] = [];
   vi.stubGlobal("fetch", vi.fn<typeof fetch>(async (url, init) => {
-    expect(String(url)).toBe("https://gateway.example.com/v1/messages");
+    // Pi 1.10 sends Anthropic messages through the SDK's beta endpoint.
+    const requestUrl = new URL(String(url));
+    expect(requestUrl.origin + requestUrl.pathname).toBe("https://gateway.example.com/v1/messages");
     requests.push(JSON.parse(String(init?.body)));
     const events = [
       { type: "message_start", message: { id: "msg_1", type: "message", role: "assistant", content: [], model: modelId, usage: { input_tokens: 1, output_tokens: 0 } } },

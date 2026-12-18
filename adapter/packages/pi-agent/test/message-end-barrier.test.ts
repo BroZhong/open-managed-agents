@@ -13,7 +13,7 @@ const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
  * the operation without Pi's automatic retry.
  */
 async function run(options: { fail?: "assistant" | "toolResult"; message?: string; sticky?: boolean } = {}) {
-  const model = getModel("anthropic", "claude-sonnet-4-5")!;
+  const model = getModel("anthropic", "claude-haiku-4-5")!;
   const settingsManager = SettingsManager.inMemory({ retry: { enabled: true, maxRetries: 1, baseDelayMs: 1 }, compaction: { enabled: false } });
   const resourceLoader = new DefaultResourceLoader({ cwd: "/tmp", agentDir: "/tmp/oma-sdk-barrier-no-ambient", noExtensions: true, noSkills: true, noContextFiles: true, noPromptTemplates: true, noThemes: true, settingsManager });
   await resourceLoader.reload();
@@ -72,13 +72,14 @@ async function run(options: { fail?: "assistant" | "toolResult"; message?: strin
 beforeEach(() => { vi.stubEnv("ANTHROPIC_API_KEY", "controlled-test-key"); });
 afterEach(() => { vi.unstubAllEnvs(); });
 
-describe("Agent message_end listener as a commit barrier (Pi 0.83.0)", () => {
+describe("Agent message_end listener as a commit barrier (Pi 1.10.0)", () => {
   it("runs after the native append and is awaited before tools and the next request", async () => {
     const { log, requests, rejected } = await run();
     expect(rejected).toBeUndefined();
     expect(requests).toBe(2);
     expect(log.filter(item => item.startsWith("commit:"))).toEqual(
-      ["commit:user:appended", "commit:assistant:appended", "commit:toolResult:appended", "commit:toolResult:appended", "commit:assistant:appended"]);
+      // Pi 1.10 records the prompt and tool loadout as a leading system message.
+      ["commit:system:appended", "commit:user:appended", "commit:assistant:appended", "commit:toolResult:appended", "commit:toolResult:appended", "commit:assistant:appended"]);
     const at = (item: string) => log.indexOf(item);
     expect(at("committed:assistant")).toBeLessThan(at("exec:start:a"));
     expect(log.lastIndexOf("committed:toolResult")).toBeLessThan(at("request:2"));

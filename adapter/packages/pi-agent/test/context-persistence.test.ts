@@ -4,7 +4,7 @@ import { getModel } from "@earendil-works/pi-ai/compat";
 import type { SessionEvent } from "@open-managed-agents/adapter-core";
 import { restorePiSession } from "../src/pi-context.js";
 
-const model = getModel("anthropic", "claude-sonnet-4-5")!;
+const model = getModel("anthropic", "claude-haiku-4-5")!;
 const assistant = (text: string, timestamp: number) => ({
   role: "assistant" as const, content: [{ type: "text" as const, text }],
   api: model.api, provider: model.provider, model: model.id,
@@ -12,7 +12,7 @@ const assistant = (text: string, timestamp: number) => ({
     cost: { input: 1, output: 2, cacheRead: 3, cacheWrite: 4, total: 10 } },
   stopReason: "stop" as const, timestamp,
 });
-const record = (entry: unknown): SessionEvent => ({ id: `event-${(entry as {id: string}).id}`, timestamp: "2026-09-20T00:00:00Z", type: "agent.context_entry", sdk: "pi@0.83.0", turnId: "t1", entry } as SessionEvent);
+const record = (entry: unknown): SessionEvent => ({ id: `event-${(entry as {id: string}).id}`, timestamp: "2026-09-20T00:00:00Z", type: "agent.context_entry", sdk: "pi@1.10.0", turnId: "t1", entry } as SessionEvent);
 
 describe("Pi event-log reconstruction through the native SessionManager", () => {
   it("preserves adjacent assistant boundaries, usage, timestamps and signed thinking", () => {

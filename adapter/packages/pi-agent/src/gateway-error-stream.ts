@@ -1,9 +1,6 @@
-import {
-  EventStream,
-  type AssistantMessageEventStream,
-  type AssistantMessage,
-  type AssistantMessageEvent,
-} from "@earendil-works/pi-ai";
+import type { AssistantMessage, AssistantMessageEvent } from "@earendil-works/pi-ai";
+// The package root re-exports this class as a type only.
+import { AssistantMessageEventStream } from "@earendil-works/pi-ai/utils/event-stream";
 import type { AgentSession } from "@earendil-works/pi-coding-agent";
 
 /** Translate gateway-specific codes into Pi's existing error vocabulary. */
@@ -11,28 +8,21 @@ function normalizeGatewayError(message: AssistantMessage): AssistantMessage {
   if (message.stopReason !== "error" || !message.errorMessage) return message;
   const error = message.errorMessage;
   // Account limits must win over HTTP 429 and any transient text in the body.
+  // Pi itself treats every HTTP 413 as a request-size overflow.
   const category = /\bAccountQuotaExceeded\b/i.test(error) ? "Quota exceeded"
-    // Request-body limits overflow in bytes, far below the token window (e.g.
-    // DeepSeek "413 Failed to buffer the request body: length limit exceeded").
-    // Pi only knows Anthropic's spelling; name it so compact-and-retry runs.
-    : /^413\b/.test(error) && /length limit exceeded|too large/i.test(error) ? "Request too large (request_too_large)"
     : /\bstream_read_error\b/i.test(error) ? "Network error"
     : /\bservice temporarily unavailable\b/i.test(error) ? "Service unavailable"
     : undefined;
   return category ? { ...message, errorMessage: `${category}: ${error}` } : message;
 }
 
-/** A pull-through view: no buffering, background pump or second retry loop. */
-class GatewayErrorStream extends EventStream<AssistantMessageEvent, AssistantMessage> {
+/**
+ * A pull-through view: no buffering, background pump or second retry loop.
+ * Nothing is pushed, so the source stream's own response timing stands.
+ */
+class GatewayErrorStream extends AssistantMessageEventStream {
   constructor(private readonly source: AssistantMessageEventStream) {
-    super(
-      event => event.type === "done" || event.type === "error",
-      event => {
-        if (event.type === "done") return event.message;
-        if (event.type === "error") return event.error;
-        throw new Error("Expected terminal assistant event");
-      },
-    );
+    super();
   }
 
   override async *[Symbol.asyncIterator](): AsyncGenerator<AssistantMessageEvent> {

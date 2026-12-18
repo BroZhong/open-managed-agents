@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createAssistantMessageEventStream, isContextOverflow, isRetryableAssistantError, type AssistantMessage } from "@earendil-works/pi-ai";
+import { createAssistantMessageEventStream, isContextOverflow, isRetryableAssistantError, type AssistantMessage, type JsonObject } from "@earendil-works/pi-ai";
 import { getModel } from "@earendil-works/pi-ai/compat";
 import type { AdapterInput, HostSubagentCapability, SessionEvent, ToolExecutor } from "@open-managed-agents/adapter-core";
 import { MemoryTurnJournal, runWithJournal, type DurableEvent, type InputWithoutJournal } from "@open-managed-agents/adapter-core/testing";
@@ -7,7 +7,7 @@ import { createLocalToolExecutor } from "@open-managed-agents/adapter-tool-execu
 import { PiAgentAdapter } from "../src/pi-agent-adapter.js";
 import { COMMIT_BARRIER_FAILED } from "../src/pi-context-journal.js";
 
-const control = vi.hoisted(() => ({ log: [] as string[], toolCall: { id: "ls-1", name: "ls", arguments: { path: "." } as Record<string, unknown> } }));
+const control = vi.hoisted(() => ({ log: [] as string[], toolCall: { id: "ls-1", name: "ls", arguments: { path: "." } as JsonObject } }));
 vi.mock("@earendil-works/pi-coding-agent", async (original) => {
   const sdk = await original<typeof import("@earendil-works/pi-coding-agent")>();
   class IsolatedLoader extends sdk.DefaultResourceLoader {
@@ -36,7 +36,7 @@ vi.mock("@earendil-works/pi-coding-agent", async (original) => {
   };
 });
 
-const model = getModel("anthropic", "claude-sonnet-4-5")!;
+const model = getModel("anthropic", "claude-haiku-4-5")!;
 const role = (event: SessionEvent) => event.type === "agent.context_entry" ? (event.entry as { message?: { role?: string } }).message?.role : undefined;
 let dispose: (() => Promise<void>) | undefined;
 afterEach(async () => { vi.unstubAllEnvs(); await dispose?.(); dispose = undefined; });

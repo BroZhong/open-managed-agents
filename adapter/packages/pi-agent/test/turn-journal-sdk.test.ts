@@ -59,7 +59,7 @@ function streamed(partial: AssistantMessage): AssistantMessageEvent[] {
       : [{ type: "toolcall_start", contentIndex, partial }, { type: "toolcall_delta", contentIndex, delta: JSON.stringify(block.arguments), partial }, { type: "toolcall_end", contentIndex, toolCall: block, partial }]);
 }
 
-const model = getModel("anthropic", "claude-sonnet-4-5")!;
+const model = getModel("anthropic", "claude-haiku-4-5")!;
 const ls = { type: "toolCall" as const, id: "ls-1", name: "ls", arguments: { path: "." } };
 const toolThenAnswer = (): Response[] => [{ content: [ls], stopReason: "toolUse" }, { content: [{ type: "text", text: "listed" }], stopReason: "stop" }];
 const role = (event: SessionEvent) => event.type === "agent.context_entry" ? (event.entry as { message?: { role?: string } }).message?.role : undefined;
@@ -105,7 +105,8 @@ describe("PiAgentAdapter with an injected Turn journal", () => {
     await run(journal);
     expect(journal.recorded.filter(event => event.type === "session.error")).toEqual([]);
     const commits = control.log.filter(item => item.startsWith("commit:") && item !== "commit:");
-    expect(commits).toEqual(["commit:user", "commit:assistant", "commit:toolResult", "commit:assistant"]);
+    // Pi 1.10 records the prompt and tool loadout as a leading system message.
+    expect(commits).toEqual(["commit:system", "commit:user", "commit:assistant", "commit:toolResult", "commit:assistant"]);
     const at = (item: string, from = 0) => control.log.indexOf(item, from);
     expect(at("commit:user")).toBeLessThan(at("request"));
     expect(at("commit:assistant")).toBeLessThan(at("tool"));
@@ -169,7 +170,7 @@ describe("PiAgentAdapter with an injected Turn journal", () => {
     const journal = slowJournal();
     await run(journal, extra);
     const [start] = journal.committed.filter(event => event.type === "agent.context_start");
-    expect(start).toMatchObject({ turnId: "turn", inputEventId: "input", model: "anthropic/claude-sonnet-4-5", thinking });
+    expect(start).toMatchObject({ turnId: "turn", inputEventId: "input", model: "anthropic/claude-haiku-4-5", thinking });
     expect(journal.committed.indexOf(start)).toBeLessThan(journal.committed.findIndex(event => role(event) === "user"));
     expect(control.log.indexOf("commit:user")).toBeLessThan(control.log.indexOf("request"));
   });
@@ -224,7 +225,7 @@ describe("a stop the Host requests (#254)", () => {
     const journal = slowJournal();
     await run(journal, { stopRequest: stop.signal }, "stopped");
     expect(control.log.filter(item => item === "request" || item === "tool")).toEqual(["request", "tool"]);
-    expect(control.log.filter(item => item.startsWith("commit:") && item !== "commit:")).toEqual(["commit:user", "commit:assistant", "commit:toolResult"]);
+    expect(control.log.filter(item => item.startsWith("commit:") && item !== "commit:")).toEqual(["commit:system", "commit:user", "commit:assistant", "commit:toolResult"]);
     // Pi's stop leaves nothing behind: no aborted request, no error, nothing recorded and left unwritten.
     expect(stopReasons(journal)).toEqual(["toolUse"]);
     expect(journal.recorded.filter(event => event.type === "session.error")).toEqual([]);
@@ -324,7 +325,7 @@ describe("Delta and Complete Event alignment through the journal", () => {
       usage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 2, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
       content: [{ type: "toolCall", id: "waiting-tool", name: "Agent", arguments: { prompt: "child task" } }] });
     const history = [
-      ...seed.getEntries().map(entry => ({ id: `pi_entry_${entry.id}`, timestamp: entry.timestamp, type: "agent.context_entry", sdk: "pi@0.83.0", turnId: "turn", entry })),
+      ...seed.getEntries().map(entry => ({ id: `pi_entry_${entry.id}`, timestamp: entry.timestamp, type: "agent.context_entry", sdk: "pi@1.10.0", turnId: "turn", entry })),
       { id: "recovered-result", type: "agent.tool_result", toolUseId: "waiting-tool", name: "Agent", content: [{ type: "text", text: "durable child result" }], timestamp: new Date().toISOString() },
     ] as SessionEvent[];
     control.responses = [{ content: [{ type: "text", text: "resumed" }], stopReason: "stop" }];

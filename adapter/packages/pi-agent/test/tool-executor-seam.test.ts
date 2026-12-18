@@ -25,7 +25,7 @@ function makeInput(
     sessionId,
     turnId: "t1",
     message: { role: "user", content: [{ type: "text", text: prompt }] },
-    agent: { model: "claude-sonnet-4-5", system: "You are helpful." },
+    agent: { model: "claude-haiku-4-5", system: "You are helpful." },
     history: [],
     toolExecutor,
   };
@@ -67,7 +67,7 @@ function toolDrivingFactory(calls: ScriptedCall[]) {
       async prompt() {
         listener?.({
           type: "message_start",
-          message: { role: "assistant", model: "claude-sonnet-4-5" },
+          message: { role: "assistant", model: "claude-haiku-4-5" },
         } as never as AgentSessionEvent);
 
         for (const call of calls) {

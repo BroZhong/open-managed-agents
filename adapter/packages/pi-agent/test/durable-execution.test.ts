@@ -4,7 +4,7 @@ import type { AgentToolResultEvent, SessionEvent, ToolExecutor } from "@open-man
 import { runWithJournal, type InputWithoutJournal } from "@open-managed-agents/adapter-core/testing";
 import { PiAgentAdapter, type PiSessionLike, type SessionFactoryArgs } from "../src/pi-agent-adapter.js";
 
-function input(): InputWithoutJournal { return { sessionId: "child", turnId: "turn", message: { role: "user", content: [{ type: "text", text: "task" }] }, history: [], agent: { model: "claude-sonnet-4-5", system: "test" } }; }
+function input(): InputWithoutJournal { return { sessionId: "child", turnId: "turn", message: { role: "user", content: [{ type: "text", text: "task" }] }, history: [], agent: { model: "claude-haiku-4-5", system: "test" } }; }
 const collect = runWithJournal;
 function factory(run: (args: SessionFactoryArgs, emit: (e: AgentSessionEvent) => void) => Promise<void>, resume?: ReturnType<typeof vi.fn>) {
   return async (args: SessionFactoryArgs): Promise<PiSessionLike> => {
@@ -53,7 +53,7 @@ describe("durable Pi execution seam", () => {
 it("preserves interrupted tool argument bytes as an unexecuted failed call", async () => {
   const adapter = new PiAgentAdapter({ _sessionFactory: factory(async (_args, emit) => {
     const partial = { role: "assistant", content: [{ type: "toolCall", id: "partial-write", name: "write", arguments: {} }] };
-    emit({ type: "message_start", message: { ...partial, model: "claude-sonnet-4-5", provider: "anthropic", api: "anthropic-messages" } } as unknown as AgentSessionEvent);
+    emit({ type: "message_start", message: { ...partial, model: "claude-haiku-4-5", provider: "anthropic", api: "anthropic-messages" } } as unknown as AgentSessionEvent);
     emit({ type: "message_update", message: partial, assistantMessageEvent: { type: "toolcall_start", contentIndex: 0, partial } } as unknown as AgentSessionEvent);
     emit({ type: "message_update", message: partial, assistantMessageEvent: { type: "toolcall_delta", contentIndex: 0, partial, delta: '{"path":"unfinished' } } as unknown as AgentSessionEvent);
     emit({ type: "message_end", message: { ...partial, stopReason: "error", errorMessage: "stream_read_error" } } as unknown as AgentSessionEvent);
@@ -76,7 +76,7 @@ describe("effective execution configuration", () => {
     const events = collect(new PiAgentAdapter({ _sessionFactory: sessionFactory }), value);
     await started;
     expect(sessionFactory).not.toHaveBeenCalled();
-    expect(onResolved).toHaveBeenCalledWith({ model: "anthropic/claude-sonnet-4-5", thinking: "high", thinkingSource: "model_default" });
+    expect(onResolved).toHaveBeenCalledWith({ model: "anthropic/claude-haiku-4-5", thinking: "high", thinkingSource: "model_default" });
     allowPersistence();
     expect(await events).toEqual([]);
     expect(sessionFactory).toHaveBeenCalledOnce();
@@ -86,7 +86,7 @@ describe("effective execution configuration", () => {
     const onResolved = vi.fn(async () => { throw new Error("Execution lease lost"); });
     const value = input(); value.execution = { thinking: "low", onResolved };
     const events = await collect(new PiAgentAdapter({ _sessionFactory: sessionFactory }), value);
-    expect(onResolved).toHaveBeenCalledWith({ model: "anthropic/claude-sonnet-4-5", thinking: "low", thinkingSource: "override" });
+    expect(onResolved).toHaveBeenCalledWith({ model: "anthropic/claude-haiku-4-5", thinking: "low", thinkingSource: "override" });
     expect(events).toMatchObject([{ type: "session.error", error: { message: "Execution lease lost" } }]);
     expect(sessionFactory).not.toHaveBeenCalled();
   });
@@ -96,7 +96,7 @@ describe("effective execution configuration", () => {
     const value = input(); value.execution = { thinking: "high", thinkingSource: "subagent", onResolved };
     expect(await collect(new PiAgentAdapter({ _sessionFactory: factory(start) }), value)).toEqual([]);
     expect(start.mock.calls[0][0].thinkingLevel).toBe("high");
-    expect(onResolved).toHaveBeenCalledWith({ model: "anthropic/claude-sonnet-4-5", thinking: "high", thinkingSource: "subagent" });
+    expect(onResolved).toHaveBeenCalledWith({ model: "anthropic/claude-haiku-4-5", thinking: "high", thinkingSource: "subagent" });
   });
   it("refuses a role level the child model does not support instead of substituting another", async () => {
     const start = vi.fn(async (_args: SessionFactoryArgs) => {});

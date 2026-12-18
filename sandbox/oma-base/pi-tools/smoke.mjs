@@ -3,7 +3,7 @@ import { mkdtemp, rm, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import * as pi from '@earendil-works/pi-coding-agent';
-assert.equal(pi.VERSION, '0.83.0');
+assert.equal(pi.VERSION, '1.10.0');
 const cwd = await mkdtemp(join(tmpdir(), 'oma-pi-smoke-'));
 const invoke = (factory, args) => factory(cwd).execute('smoke', args, undefined, undefined, { cwd });
 try {

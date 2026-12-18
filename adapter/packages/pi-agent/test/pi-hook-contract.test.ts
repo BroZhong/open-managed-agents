@@ -3,7 +3,7 @@ import { SessionManager, VERSION } from "@earendil-works/pi-coding-agent";
 import { readFileSync } from "node:fs";
 
 it("uses the published SDK without private session patch methods", () => {
-  expect(VERSION).toBe("0.83.0");
+  expect(VERSION).toBe("1.10.0");
   const manager = SessionManager.inMemory();
   expect("restoreEntry" in manager).toBe(false);
   expect("onEntryAppended" in manager).toBe(false);

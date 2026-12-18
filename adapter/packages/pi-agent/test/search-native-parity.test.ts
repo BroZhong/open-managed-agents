@@ -207,7 +207,8 @@ describe("native grep through the sandbox process seam", () => {
       Buffer.from("\n"),
     ]));
     const result = await compare("grep", { pattern: "needle", path, context: 1 });
-    expect(text(result)).toContain("context-encoding.txt-1- \uFEFFbefore");
+    // Pi 1.10 takes context lines from ripgrep, which strips a leading BOM.
+    expect(text(result)).toContain("context-encoding.txt-1- before");
     expect(text(result)).toContain("context-encoding.txt-3- after �");
   });
 
@@ -259,7 +260,8 @@ describe("native find through the sandbox process seam", () => {
   });
 
   it("preserves result-limit instructions and structured details", async () => {
-    const result = await compare("find", { pattern: "?hild.ts", limit: 1 });
+    await seed(join(workspace, "src", "nested", "child.ts"), "const needle = 'deeper';\n");
+    const result = await compare("find", { pattern: "**/child.ts", limit: 1 });
     expect(result.details).toMatchObject({ resultLimitReached: 1 });
     expect(text(result)).toContain("Use limit=2 for more, or refine pattern");
   });

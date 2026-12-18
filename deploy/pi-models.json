@@ -9,6 +9,15 @@
           "id": "gemini-4-neon",
           "name": "Gemini 4 Neon",
           "reasoning": true,
+          "thinkingLevelMap": {
+            "off": null,
+            "minimal": null,
+            "low": "low",
+            "medium": "medium",
+            "high": "high",
+            "xhigh": "xhigh",
+            "max": null
+          },
           "input": ["text", "image"],
           "contextWindow": 1048576,
           "maxTokens": 65536

@@ -8,7 +8,7 @@ every Sandbox:
 | --- | --- | --- |
 | ACS code-interpreter | digest in `versions.json` | `registry-cn-shanghai-vpc.ack.aliyuncs.com/acs/code-interpreter` |
 | Node.js | 22.23.2 | `/usr/local/bin/node` from the Host's pinned `welltop/node-base` |
-| Pi tool runtime | `@earendil-works/pi-coding-agent` 0.83.0 | `/opt/oma-pi-tools`, `npm ci` from `pi-tools/package-lock.json` |
+| Pi tool runtime | `@earendil-works/pi-coding-agent` 1.10.0 | `/opt/oma-pi-tools`, `npm ci` from `pi-tools/package-lock.json` |
 | rg / fd | 15.1.0 / 10.4.2 | `../prepare-search-binaries.py` (pinned archives and binaries) |
 | tini, procps, unzip, libglib2.0-0 | Debian versions in `versions.json` | Aliyun Debian mirror |
 | `write-manifest` | | `/opt/oma/bin/write-manifest` |

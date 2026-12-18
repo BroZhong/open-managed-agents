@@ -131,7 +131,7 @@ function input(withExecutor: boolean): InputWithoutJournal {
     turnId: "turn-1",
     message: { role: "user", content: [{ type: "text", text: "use the skill" }] },
     agent: {
-      model: "claude-sonnet-4-5",
+      model: "claude-haiku-4-5",
       system: "BASE",
       skillPaths: ["/skills/skill_abc"],
       skillDescriptors: [
@@ -183,8 +183,8 @@ describe("Pi adapter resolved Skill descriptor seam", () => {
     expect(sdkSeam.sessionOptions[0].cwd).toBe("/home/user/workspace");
     expect(sdkSeam.sessionOptions[0].sessionManager?.getCwd()).toBe("/home/user/workspace");
     expect(sdkSeam.sessionOptions[0].thinkingLevel).toBe("high");
-    expect(sdkSeam.sessionOptions[0].modelRuntime?.getModel("anthropic", "claude-sonnet-4-5"))
-      .toMatchObject({ id: "claude-sonnet-4-5", provider: "anthropic" });
+    expect(sdkSeam.sessionOptions[0].modelRuntime?.getModel("anthropic", "claude-haiku-4-5"))
+      .toMatchObject({ id: "claude-haiku-4-5", provider: "anthropic" });
   });
 
   it("appends <available_skills> last for a Child Session, after its Workspace constraints", async () => {

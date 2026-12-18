@@ -1,3 +1,5 @@
+import type { JsonObject } from "@earendil-works/pi-ai";
+
 export const MCP_GATEWAY_TOOL_NAME = "mcp";
 
 export interface McpInvocation {
@@ -23,7 +25,7 @@ export function mcpGatewayArguments(
   serverName: string,
   remoteToolName: string,
   input: Record<string, unknown>,
-): Record<string, unknown> {
+): JsonObject {
   return {
     tool: mcpGatewayToolName(serverName, remoteToolName),
     args: JSON.stringify(input),

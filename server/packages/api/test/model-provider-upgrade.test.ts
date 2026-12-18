@@ -11,7 +11,7 @@ it("upgrades stored legacy models into the same current Pi capabilities used by 
     const record: ModelProviderRecord = {
       tenantId: "owner", id: "custom-aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", name: "Existing gateway", api: "openai-responses",
       baseUrl: "https://gateway.example.com/v1", encryptedApiKey: "ciphertext-never-decrypted", testedAt: "2026-01-01T00:00:00.000Z",
-      models: [model, { ...model, id: "gpt-4.1", reasoning: true },
+      models: [model, { ...model, id: "gpt-4o-2024-08-06", reasoning: true },
         { ...model, id: "gpt-5.4", catalogProvider: "openai" }, { ...model, id: "gateway/gpt-5.4" },
         { ...model, id: "manual-alias", capabilityReference: { provider: "openai", modelId: "gpt-5.4" } },
         { ...model, id: "upstream-disabled", reasoningSource: "upstream", capabilityVersion: 1 }],

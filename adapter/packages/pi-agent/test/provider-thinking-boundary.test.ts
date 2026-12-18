@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { Api, AssistantMessage, Context, Model } from "@earendil-works/pi-ai";
+import { normalizeContext, type Api, type AssistantMessage, type Context, type Model } from "@earendil-works/pi-ai";
 import { stream as responses } from "@earendil-works/pi-ai/api/openai-responses";
 import { stream as completions } from "@earendil-works/pi-ai/api/openai-completions";
 import { stream as anthropic } from "@earendil-works/pi-ai/api/anthropic-messages";
@@ -18,18 +18,18 @@ const history: AssistantMessage = {
   usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0,
     cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
 };
-function context(api: Api, assistant: AssistantMessage = history): Context {
-  return {
+function context(api: Api, assistant: AssistantMessage = history): ReturnType<typeof normalizeContext> {
+  return normalizeContext({
     systemPrompt: "Keep this instruction.",
     tools: [{ name: "lookup", description: "Look up an answer", parameters: Type.Object({}) }],
     messages: [{ role: "user", content: "Look up the answer.", timestamp: 0 },
       { ...assistant, api },
       { role: "toolResult", toolCallId: "call_1", toolName: "lookup", content: [{ type: "text", text: "42" }], isError: false, timestamp: 0 }],
-  };
+  });
 }
 const sse = (events: Record<string, unknown>[]) => new Response(events.map(event => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`).join(""), { headers: { "Content-Type": "text/event-stream" } });
 
-describe("Pi 0.83 public provider-control feasibility", () => {
+describe("Pi 1.10 public provider-control feasibility", () => {
   it("Responses full stream omission loses encrypted content needed for fresh reasoning replay", async () => {
     const requests: Record<string, any>[] = [];
     const fetch: typeof globalThis.fetch = async (_url, init) => {
@@ -56,7 +56,7 @@ describe("Pi 0.83 public provider-control feasibility", () => {
     expect(requests[1].input[0].role).toBe("developer");
     expect(requests[1].input).toContainEqual(expect.objectContaining({ type: "function_call_output", output: "42" }));
     expect(JSON.stringify(delegated)).not.toContain("opaque-fresh");
-    await responses(omit, { messages: [delegated, { role: "user", content: "Continue", timestamp: 0 }] }, { apiKey: "test", fetch }).result();
+    await responses(omit, normalizeContext({ messages: [delegated, { role: "user", content: "Continue", timestamp: 0 }] }), { apiKey: "test", fetch }).result();
     expect(JSON.stringify(requests[2].input)).not.toContain("opaque-fresh");
     await responses({ ...active, reasoning: false }, context(active.api), { apiKey: "test", fetch }).result();
     expect(requests[3].input[0].role).toBe("system");
