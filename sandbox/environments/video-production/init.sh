@@ -17,9 +17,9 @@ set -euo pipefail
 # --- Pinned inputs -----------------------------------------------------------
 # Each *_URL is checked against *_SHA256; the installed file against
 # *_BINARY_SHA256.
-VFS_CLI_URL=https://github.com/welltop-cn/vfs-cli-dist/releases/download/v0.3.27/vfs-cli_v0.3.27_linux_amd64.tar.gz
-VFS_CLI_SHA256=e8bbbfd5417e9bbd8ae3e6374952441e9896e226ca2a349fb741b2ee33aef536
-VFS_CLI_BINARY_SHA256=02af9f42600cefa1d77a299b9960ebd6df60c4222fca6c672b185c9900849d11
+VFS_CLI_URL=https://github.com/welltop-cn/vfs-cli-dist/releases/download/v0.3.28/vfs-cli_v0.3.28_linux_amd64.tar.gz
+VFS_CLI_SHA256=3d7fe10263ccd8a66d1a107f614cef7ee326c9eb7a52ee3e7c8a193f1b687b07
+VFS_CLI_BINARY_SHA256=470574aafd42a10c6951de27d2293baef1f4a00ff7e7235eb698e0c6d7fed53f
 MEDIAKIT_CLI_URL=https://github.com/volcengine/mediakit-cli/releases/download/v0.2.1/mediakit-cli_0.2.1_linux_amd64.tar.gz
 MEDIAKIT_CLI_SHA256=8c25ebd7c9446813dabb27700a9d4357c7d2325e528fe9caab31696aa1326987
 MEDIAKIT_CLI_BINARY_SHA256=2c962efef686307e8e839face4a347634e939b84b2a4df5caf292b035e5f96ca
@@ -104,7 +104,7 @@ PY
 chmod 0644 /etc/pip.conf
 
 # --- Command-line tools ------------------------------------------------------
-step "vfs-cli v0.3.27"
+step "vfs-cli v0.3.28"
 if ! installed vfs-cli "$VFS_CLI_BINARY_SHA256"; then
   fetch "$VFS_CLI_URL" "$VFS_CLI_SHA256" "$work/vfs-cli.tar.gz"
   tar -xzf "$work/vfs-cli.tar.gz" -C "$work" --no-same-owner vfs-cli
